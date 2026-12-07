@@ -281,3 +281,23 @@ No ecrã de login, seleciona **Esqueci-me dos dados de acesso** e introduz o có
 - As cópias incluem `dados.json` e `historico.json`; não incluem as credenciais de login.
 
 **Boa prática:** copia periodicamente o ZIP para uma pen USB ou outro dispositivo seguro. Um backup guardado apenas no mesmo disco não protege contra avaria ou perda do computador.
+
+
+## Reforço de segurança (versão atualizada)
+
+- As palavras-passe de login e das operações são guardadas com PBKDF2-HMAC-SHA256, salt aleatório e 310 000 iterações. As credenciais antigas em texto simples são migradas para hash quando a aplicação é iniciada.
+- A recuperação verifica o hash do código, define uma nova palavra-passe e roda o código de recuperação; o código anterior deixa de ser válido.
+- O tema visual usa a mesma paleta azul-marinho/cinza e estilos ttk consistentes.
+- O ficheiro `data/auditoria.jsonl` regista eventos de autenticação, autorizações/recusas de operações, pesquisas, gravações e backups. Os eventos são encadeados por hash para tornar alterações retroativas mais detetáveis; o ficheiro continua local e não é inviolável contra alguém com controlo total do computador.
+- Cada novo backup ZIP contém `manifest.json` com checksums SHA-256 de `dados.json` e `historico.json`. A aplicação verifica o ZIP, os JSON e os checksums antes de permitir restauro. Backups antigos sem manifest ainda podem ser restaurados após validação estrutural, mas não têm verificação criptográfica de integridade.
+- Os backups automáticos continuam a guardar dados e histórico, não as credenciais. Mantém uma cópia fora do computador.
+
+## Testes automatizados
+
+Na pasta `LIVRO-CADASTRO`, executa:
+
+```bash
+python -m unittest -v test_security.py
+```
+
+Os testes cobrem hashes de palavra-passe, compatibilidade de credenciais antigas, validação/rotação do código de recuperação, backup íntegro, checksum divergente e JSON inválido. A interface Tkinter e o fluxo completo de recuperação com janelas ainda devem ser testados manualmente num computador com o sistema operativo de destino.

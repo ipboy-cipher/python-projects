@@ -291,6 +291,7 @@ class ConsultaApp:
         }
         self.historico.append(registro)
         self.salvar_historico()
+        self.registrar_auditoria("search", {"term": str(termo_busca)[:120], "result": str(resultado)[:160]})
 
     # -----------------------------
     # Login
@@ -359,6 +360,7 @@ class ConsultaApp:
             self.credentials["recovery_key_hash"] = _recovery_digest(new_code)
             self.credentials["recovery_code_created"] = datetime.now().isoformat(timespec="seconds")
             self.save_credentials()
+            self.registrar_auditoria("account_recovered")
             messagebox.showinfo("Acesso recuperado", f"Credenciais redefinidas. O novo código de recuperação é:\n\n{new_code}\n\nGuarda-o agora; o anterior deixou de funcionar.", parent=top)
             top.destroy()
         ttk.Button(top, text="Redefinir credenciais", style="Primary.TButton", command=reset).pack(pady=(2, 14))
@@ -637,6 +639,7 @@ class ConsultaApp:
                 return
             self.dados.setdefault("pessoas", []).append({"nome": nome, "processo": processo})
             self.salvar_dados()
+            self.registrar_auditoria("record_created", {"name": nome[:120], "process": processo[:80]})
             messagebox.showinfo("Sucesso", "Registo adicionado com sucesso!", parent=top)
             top.destroy()
             self.atualizar_sugestoes()
@@ -692,6 +695,7 @@ class ConsultaApp:
                 self.dados["pessoas"][index]["nome"] = nome
                 self.dados["pessoas"][index]["processo"] = processo
                 self.salvar_dados()
+                self.registrar_auditoria("record_updated", {"name": nome[:120], "process": processo[:80]})
                 messagebox.showinfo("Sucesso", "Dados atualizados com sucesso!", parent=top_ed)
                 top_ed.destroy()
                 top.destroy()
@@ -734,6 +738,7 @@ class ConsultaApp:
             for index in sorted(indices, reverse=True):
                 del self.dados["pessoas"][index]
             self.salvar_dados()
+            self.registrar_auditoria("records_deleted", {"count": len(indices), "records": nomes[:50]})
             messagebox.showinfo("Sucesso", f"{len(indices)} registo(s) eliminado(s).", parent=top)
             top.destroy()
             self.atualizar_sugestoes()
@@ -885,6 +890,7 @@ class ConsultaApp:
             adicionados += 1
         if adicionados:
             self.salvar_dados()
+        self.registrar_auditoria("data_imported", {"added": adicionados, "ignored": ignorados, "source_extension": ext})
         self.atualizar_sugestoes()
         messagebox.showinfo(
             "Importação concluída",
@@ -934,6 +940,7 @@ class ConsultaApp:
                 if messagebox.askyesno("Confirmar", "Tem certeza que deseja limpar o histórico?"):
                     self.historico = []
                     self.salvar_historico()
+                    self.registrar_auditoria("search_history_cleared")
                     messagebox.showinfo("Sucesso", "Histórico limpo com sucesso!")
                     top.destroy()
             else:
@@ -1028,6 +1035,7 @@ class ConsultaApp:
                 return
             self.credentials["operation_passwords"][key] = _password_record(new_pwd)
             self.save_credentials()
+            self.registrar_auditoria("operation_password_changed", {"operation": key})
             messagebox.showinfo("Sucesso", f"Senha da operação '{key}' alterada com sucesso.")
             top.destroy()
 

@@ -118,10 +118,17 @@ class ConsultaApp:
         self.senha_entry = ttk.Entry(frame, show="*", width=30)
         self.senha_entry.grid(row=1, column=1, pady=5)
 
-        ttk.Button(frame, text="Entrar", command=self.verificar_login).grid(row=2, column=0, columnspan=2, pady=15)
+        ttk.Button(frame, text="Entrar", command=self.verificar_login).grid(
+            row=2, column=0, columnspan=2, pady=15
+        )
 
-        self.user_entry.focus()
-        self.root.bind('<Return>', lambda e: self.verificar_login())
+        # Setas verticais alternam entre os campos; Enter avança ou autentica.
+        self.user_entry.bind("<Down>", lambda e: (self.senha_entry.focus_set(), "break")[1])
+        self.senha_entry.bind("<Up>", lambda e: (self.user_entry.focus_set(), "break")[1])
+        self.user_entry.bind("<Return>", lambda e: (self.senha_entry.focus_set(), "break")[1])
+        self.senha_entry.bind("<Return>", lambda e: (self.verificar_login(), "break")[1])
+        self.root.bind("<Return>", lambda e: self.verificar_login() if self.root.focus_get() not in (self.user_entry, self.senha_entry) else None)
+        self.user_entry.focus_set()
 
     def verificar_login(self):
         user = self.user_entry.get().strip()
@@ -276,62 +283,70 @@ class ConsultaApp:
     # Pesquisa / sugestões
     # -----------------------------
     def atualizar_sugestoes(self, event=None):
-        termo = self.busca_entry.get().strip().lower()
+        termo = self.busca_entry.get().strip().casefold()
         self.lista_sugestoes.delete(0, tk.END)
         if not termo:
             return
-        for pessoa in self.dados.get("pessoas", []):
-            nome = pessoa.get("nome", "")
-            processo = str(pessoa.get("processo", ""))
-            # Filtrar só por INÍCIO (startswith) conforme pedido
-            if nome.lower().startswith(termo) or processo.lower().startswith(termo):
-                display = f"{nome} | Processo: {processo}"
-                self.lista_sugestoes.insert(tk.END, display)
+        pessoas = sorted(
+            self.dados.get("pessoas", []),
+            key=lambda p: str(p.get("nome", "")).casefold()
+        )
+        for pessoa in pessoas:
+            nome = str(pessoa.get("nome", "")).strip()
+            processo = str(pessoa.get("processo", "")).strip()
+            if nome.casefold().startswith(termo) or processo.casefold().startswith(termo):
+                self.lista_sugestoes.insert(tk.END, f"{nome} | Processo: {processo}")
+        # Sugestões num painel azul-claro; a linha escolhida fica verde.
+        self.lista_sugestoes.configure(
+            background="#D9EEFF", foreground="#111111",
+            selectbackground="#7ED957", selectforeground="#111111",
+            font=("Arial", 12), activestyle="dotbox"
+        )
 
     def executar_pesquisa(self):
         termo = self.busca_entry.get().strip()
         if not termo:
-            messagebox.showinfo("Info", "Digite um termo para pesquisar.")
+            messagebox.showinfo("Info", "Digite um nome ou número de processo para pesquisar.")
             return
         encontrados = []
-        for pessoa in self.dados.get("pessoas", []):
-            nome = pessoa.get("nome", "")
-            processo = str(pessoa.get("processo", ""))
-            if nome.lower().startswith(termo.lower()) or processo.lower().startswith(termo.lower()):
-                encontrados.append(f"{nome} - {processo}")
+        for pessoa in sorted(self.dados.get("pessoas", []), key=lambda p: str(p.get("nome", "")).casefold()):
+            nome = str(pessoa.get("nome", "")).strip()
+            processo = str(pessoa.get("processo", "")).strip()
+            if nome.casefold().startswith(termo.casefold()) or processo.casefold().startswith(termo.casefold()):
+                encontrados.append((nome, processo))
+        self.resultados_text.config(state=tk.NORMAL, background="#D9EEFF", foreground="#111111",
+                                    font=("Arial", 12))
+        self.resultados_text.delete("1.0", tk.END)
         if not encontrados:
-            self.resultados_text.config(state=tk.NORMAL)
-            self.resultados_text.delete(1.0, tk.END)
-            self.resultados_text.insert(tk.END, "Nenhum resultado encontrado.")
-            self.resultados_text.config(state=tk.DISABLED)
-            self.adicionar_ao_historico(termo, "Nenhum resultado")
-            return
-        # Mostrar primeiros encontrados (ou todos)
-        texto = "\n".join(encontrados)
-        self.resultados_text.config(state=tk.NORMAL)
-        self.resultados_text.delete(1.0, tk.END)
-        self.resultados_text.insert(tk.END, texto)
+            texto = "Nenhum resultado encontrado."
+            self.resultados_text.insert(tk.END, texto)
+            historico = "Nenhum resultado"
+        else:
+            separador = "-" * 28
+            linhas = []
+            for nome, processo in encontrados:
+                linhas.append(f"{nome} processo {processo}")
+            texto = ("\n" + separador + "\n").join(linhas)
+            self.resultados_text.insert(tk.END, "Resultados: " + texto)
+            historico = (" " + separador + " ").join(linhas)
         self.resultados_text.config(state=tk.DISABLED)
-        self.adicionar_ao_historico(termo, ", ".join(encontrados))
+        self.adicionar_ao_historico(termo, historico)
 
-    def selecionar_sugestao(self, event):
+    def selecionar_sugestao(self, event=None):
         sel = self.lista_sugestoes.curselection()
         if not sel:
             return
         selected = self.lista_sugestoes.get(sel[0])
-        # o formato é "Nome | Processo: X"
-        if "| Processo:" in selected:
-            parts = selected.split("| Processo:")
-            nome = parts[0].strip()
-            processo = parts[1].strip()
-        else:
-            # fallback
-            nome = selected
-            processo = ""
+        if "| Processo:" not in selected:
+            return
+        nome, processo = [parte.strip() for parte in selected.split("| Processo:", 1)]
         for pessoa in self.dados.get("pessoas", []):
-            if pessoa.get("nome") == nome and str(pessoa.get("processo")) == processo:
+            if (str(pessoa.get("nome", "")).strip().casefold() == nome.casefold()
+                    and str(pessoa.get("processo", "")).strip().casefold() == processo.casefold()):
                 self.mostrar_resultado(pessoa)
-                self.adicionar_ao_historico(self.busca_entry.get(), f"{pessoa['nome']} - {pessoa['processo']}")
+                self.adicionar_ao_historico(
+                    self.busca_entry.get(), f"{pessoa.get('nome')} - {pessoa.get('processo')}"
+                )
                 break
 
     def mostrar_resultado(self, pessoa):
@@ -348,206 +363,294 @@ class ConsultaApp:
         top = tk.Toplevel(self.root)
         top.title("Adicionar Novo Registro")
         top.geometry("420x300")
+        top.transient(self.root)
+        top.grab_set()
         nome_var = tk.StringVar()
         processo_var = tk.StringVar()
 
-        ttk.Label(top, text="Nome:").pack(pady=(18,6))
+        ttk.Label(top, text="Nome:").pack(pady=(18, 6))
         nome_entry = ttk.Entry(top, textvariable=nome_var, width=40)
         nome_entry.pack()
-        ttk.Label(top, text="Nº Processo:").pack(pady=(10,6))
+        ttk.Label(top, text="Nº Processo:").pack(pady=(10, 6))
         processo_entry = ttk.Entry(top, textvariable=processo_var, width=40)
         processo_entry.pack()
 
         def salvar():
-            novo = {"nome": nome_var.get().strip(), "processo": processo_var.get().strip()}
-            if not novo["nome"] or not novo["processo"]:
-                messagebox.showerror("Erro", "Todos os campos são obrigatórios!")
+            nome = nome_var.get().strip()
+            processo = processo_var.get().strip()
+            if not nome or not processo:
+                messagebox.showerror("Erro", "Todos os campos são obrigatórios!", parent=top)
                 return
-            # Verificar duplicados
-            for p in self.dados["pessoas"]:
-                if p["nome"].lower() == novo["nome"].lower() or str(p["processo"]).lower() == novo["processo"].lower():
-                    messagebox.showerror("Erro", "Já existe um registo com este nome ou número de processo!")
-                    return
-            self.dados["pessoas"].append(novo)
+            # Só é duplicado quando nome E processo coincidem.
+            duplicado = any(
+                str(p.get("nome", "")).strip().casefold() == nome.casefold()
+                and str(p.get("processo", "")).strip().casefold() == processo.casefold()
+                for p in self.dados.get("pessoas", [])
+            )
+            if duplicado:
+                messagebox.showwarning(
+                    "Registo já existente",
+                    f"Já existe um registo com o nome «{nome}» e o processo «{processo}».",
+                    parent=top
+                )
+                return
+            self.dados.setdefault("pessoas", []).append({"nome": nome, "processo": processo})
             self.salvar_dados()
-            messagebox.showinfo("Sucesso", "Registo adicionado com sucesso!")
+            messagebox.showinfo("Sucesso", "Registo adicionado com sucesso!", parent=top)
             top.destroy()
             self.atualizar_sugestoes()
 
         ttk.Button(top, text="Salvar", command=salvar).pack(pady=18)
+        nome_entry.focus_set()
+        nome_entry.bind("<Return>", lambda e: (processo_entry.focus_set(), "break")[1])
+        processo_entry.bind("<Return>", lambda e: (salvar(), "break")[1])
 
     def editar_dados(self):
-        if not self.dados["pessoas"]:
+        pessoas = self.dados.get("pessoas", [])
+        if not pessoas:
             messagebox.showinfo("Info", "Não há dados para editar.")
             return
         top = tk.Toplevel(self.root)
         top.title("Editar Dados")
         top.geometry("520x420")
-        ttk.Label(top, text="Selecione a pessoa para editar:").pack(pady=(14,6))
-        lista_pessoas = tk.Listbox(top, height=12)
-        for pessoa in self.dados["pessoas"]:
-            lista_pessoas.insert(tk.END, f"{pessoa['nome']} - {pessoa['processo']}")
+        ttk.Label(top, text="Selecione a pessoa para editar:").pack(pady=(14, 6))
+        lista_pessoas = tk.Listbox(top, height=12, selectmode=tk.SINGLE, font=("Arial", 11))
+        for pessoa in pessoas:
+            lista_pessoas.insert(tk.END, f"{pessoa.get('nome', '')} - {pessoa.get('processo', '')}")
         lista_pessoas.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
 
         def editar_selecionado():
             sel = lista_pessoas.curselection()
             if not sel:
-                messagebox.showwarning("Aviso", "Selecione uma pessoa para editar.")
+                messagebox.showwarning("Aviso", "Selecione uma pessoa para editar.", parent=top)
                 return
             index = sel[0]
             pessoa = self.dados["pessoas"][index]
             top_ed = tk.Toplevel(top)
             top_ed.title("Editar Pessoa")
             top_ed.geometry("420x320")
-            nome_var = tk.StringVar(value=pessoa["nome"])
-            processo_var = tk.StringVar(value=pessoa["processo"])
-            ttk.Label(top_ed, text="Nome:").pack(pady=(18,6))
+            nome_var = tk.StringVar(value=pessoa.get("nome", ""))
+            processo_var = tk.StringVar(value=pessoa.get("processo", ""))
+            ttk.Label(top_ed, text="Nome:").pack(pady=(18, 6))
             nome_entry = ttk.Entry(top_ed, textvariable=nome_var, width=40)
             nome_entry.pack()
-            ttk.Label(top_ed, text="Nº Processo:").pack(pady=(10,6))
+            ttk.Label(top_ed, text="Nº Processo:").pack(pady=(10, 6))
             processo_entry = ttk.Entry(top_ed, textvariable=processo_var, width=40)
             processo_entry.pack()
 
             def salvar_edicao():
-                # evitar duplicados
+                nome = nome_var.get().strip()
+                processo = processo_var.get().strip()
+                if not nome or not processo:
+                    messagebox.showerror("Erro", "Todos os campos são obrigatórios!", parent=top_ed)
+                    return
                 for i, p in enumerate(self.dados["pessoas"]):
-                    if i != index and (p["nome"].lower() == nome_var.get().lower() or str(p["processo"]).lower() == processo_var.get().lower()):
-                        messagebox.showerror("Erro", "Já existe outro registo com este nome ou número de processo!")
+                    if i != index and str(p.get("nome", "")).strip().casefold() == nome.casefold() and str(p.get("processo", "")).strip().casefold() == processo.casefold():
+                        messagebox.showerror("Duplicado", "Já existe um registo com este nome e processo.", parent=top_ed)
                         return
-                self.dados["pessoas"][index]["nome"] = nome_var.get().strip()
-                self.dados["pessoas"][index]["processo"] = processo_var.get().strip()
+                self.dados["pessoas"][index]["nome"] = nome
+                self.dados["pessoas"][index]["processo"] = processo
                 self.salvar_dados()
-                messagebox.showinfo("Sucesso", "Dados atualizados com sucesso!")
+                messagebox.showinfo("Sucesso", "Dados atualizados com sucesso!", parent=top_ed)
                 top_ed.destroy()
                 top.destroy()
                 self.atualizar_sugestoes()
+
             ttk.Button(top_ed, text="Salvar", command=salvar_edicao).pack(pady=18)
+            nome_entry.focus_set()
 
         ttk.Button(top, text="Editar Selecionado", command=editar_selecionado).pack(pady=10)
 
     def eliminar_dados(self):
-        if not self.dados["pessoas"]:
+        pessoas = self.dados.get("pessoas", [])
+        if not pessoas:
             messagebox.showinfo("Info", "Não há dados para eliminar.")
             return
         top = tk.Toplevel(self.root)
         top.title("Eliminar Dados")
-        top.geometry("520x420")
-        ttk.Label(top, text="Selecione a pessoa para eliminar:").pack(pady=(14,6))
-        lista_pessoas = tk.Listbox(top, height=12)
-        for pessoa in self.dados["pessoas"]:
-            lista_pessoas.insert(tk.END, f"{pessoa['nome']} - {pessoa['processo']}")
+        top.geometry("560x460")
+        ttk.Label(top, text="Selecione vários registos com Ctrl + clique:").pack(pady=(14, 6))
+        lista_pessoas = tk.Listbox(top, height=14, selectmode=tk.EXTENDED,
+                                   exportselection=False, font=("Arial", 11))
+        for pessoa in pessoas:
+            lista_pessoas.insert(tk.END, f"{pessoa.get('nome', '')} - {pessoa.get('processo', '')}")
         lista_pessoas.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
 
-        def eliminar_selecionado():
-            sel = lista_pessoas.curselection()
-            if not sel:
-                messagebox.showwarning("Aviso", "Selecione uma pessoa para eliminar.")
+        def eliminar_selecionados():
+            indices = list(lista_pessoas.curselection())
+            if not indices:
+                messagebox.showwarning("Aviso", "Selecione um ou mais registos.", parent=top)
                 return
-            index = sel[0]
-            pessoa = self.dados["pessoas"][index]
-            if messagebox.askyesno("Confirmar", f"Tem certeza que deseja eliminar {pessoa['nome']}?"):
+            nomes = [f"{pessoas[i].get('nome', '')} ({pessoas[i].get('processo', '')})" for i in indices]
+            if not messagebox.askyesno(
+                "Confirmar eliminação",
+                f"Tem certeza de que deseja eliminar {len(indices)} registo(s)?\n\n"
+                + "\n".join(nomes[:12]) + ("\n..." if len(nomes) > 12 else ""),
+                parent=top
+            ):
+                return
+            # Apagar do fim para o início para não deslocar os índices ainda por remover.
+            for index in sorted(indices, reverse=True):
                 del self.dados["pessoas"][index]
-                self.salvar_dados()
-                messagebox.showinfo("Sucesso", "Dados eliminados com sucesso!")
-                top.destroy()
-                self.atualizar_sugestoes()
-        ttk.Button(top, text="Eliminar Selecionado", command=eliminar_selecionado).pack(pady=10)
+            self.salvar_dados()
+            messagebox.showinfo("Sucesso", f"{len(indices)} registo(s) eliminado(s).", parent=top)
+            top.destroy()
+            self.atualizar_sugestoes()
+            self.resultados_text.config(state=tk.NORMAL)
+            self.resultados_text.delete("1.0", tk.END)
+            self.resultados_text.config(state=tk.DISABLED)
 
-    # -----------------------------
-    # Importar dados (txt/csv/excel)
-    # -----------------------------
+        buttons = ttk.Frame(top)
+        buttons.pack(fill=tk.X, padx=12, pady=10)
+        ttk.Button(buttons, text="Eliminar selecionados", command=eliminar_selecionados).pack(side=tk.LEFT)
+        ttk.Button(buttons, text="Cancelar", command=top.destroy).pack(side=tk.RIGHT)
+
     def importar_dados(self):
-        # Abre diálogo de ficheiro
         filetypes = [
-            ("Text files", "*.txt"),
-            ("CSV files", "*.csv"),
-            ("Excel files", "*.xls *.xlsx"),
-            ("All files", "*.*")
+            ("Excel", "*.xlsx *.xls"),
+            ("CSV", "*.csv"),
+            ("Texto", "*.txt"),
+            ("Todos os ficheiros", "*.*")
         ]
-        path = filedialog.askopenfilename(title="Selecionar ficheiro para importar", filetypes=filetypes, parent=self.root)
+        path = filedialog.askopenfilename(
+            title="Selecionar ficheiro para importar", filetypes=filetypes, parent=self.root
+        )
         if not path:
             return
         ext = os.path.splitext(path)[1].lower()
         imported = []
+
+        def normalizar(valor):
+            if valor is None:
+                return ""
+            texto = str(valor).strip()
+            return "" if texto.casefold() in ("nan", "none") else texto
+
         try:
-            if ext == ".txt":
-                with open(path, 'r', encoding='utf-8') as f:
-                    for line in f:
+            if ext in (".xls", ".xlsx"):
+                try:
+                    import pandas as pd
+                except ImportError:
+                    messagebox.showerror(
+                        "Dependência em falta",
+                        "Para importar Excel, instala as dependências com: pip install pandas openpyxl xlrd",
+                        parent=self.root
+                    )
+                    return
+                excel = pd.ExcelFile(path)
+                folhas = list(excel.sheet_names)
+                if not folhas:
+                    messagebox.showwarning("Excel vazio", "O ficheiro não contém folhas.", parent=self.root)
+                    return
+
+                # O utilizador escolhe uma ou várias folhas; existe também Selecionar todas.
+                escolha = {"folhas": None}
+                top = tk.Toplevel(self.root)
+                top.title("Escolher folhas do Excel")
+                top.geometry("440x380")
+                top.transient(self.root)
+                top.grab_set()
+                ttk.Label(
+                    top,
+                    text="Escolha a(s) planilha(s) que pretende importar:",
+                    font=("Arial", 10, "bold")
+                ).pack(anchor=tk.W, padx=12, pady=(12, 6))
+                lista_folhas = tk.Listbox(top, selectmode=tk.EXTENDED, exportselection=False, height=12)
+                for folha in folhas:
+                    lista_folhas.insert(tk.END, folha)
+                lista_folhas.pack(fill=tk.BOTH, expand=True, padx=12, pady=6)
+
+                def selecionar_todas():
+                    lista_folhas.selection_set(0, tk.END)
+
+                def confirmar_folhas():
+                    indices = lista_folhas.curselection()
+                    if not indices:
+                        messagebox.showwarning("Seleção necessária", "Escolha pelo menos uma planilha.", parent=top)
+                        return
+                    escolha["folhas"] = [folhas[i] for i in indices]
+                    top.destroy()
+
+                botoes = ttk.Frame(top)
+                botoes.pack(fill=tk.X, padx=12, pady=10)
+                ttk.Button(botoes, text="Selecionar todas", command=selecionar_todas).pack(side=tk.LEFT)
+                ttk.Button(botoes, text="Importar selecionadas", command=confirmar_folhas).pack(side=tk.RIGHT)
+                top.wait_window()
+                if escolha["folhas"] is None:
+                    return
+
+                for folha in escolha["folhas"]:
+                    df = pd.read_excel(excel, sheet_name=folha, dtype=str)
+                    # Formato oficial e único: processo | nome (nessa ordem).
+                    colunas = [str(c).strip().casefold() for c in df.columns]
+                    if len(colunas) < 2 or colunas[0] != "processo" or colunas[1] != "nome":
+                        messagebox.showerror(
+                            "Formato inválido",
+                            f"A planilha «{folha}» deve ter exatamente estas duas primeiras colunas, nesta ordem:\n"
+                            "processo | nome\n\n"
+                            "Exemplo:\nprocesso | nome\n1234-LA/22 | António Manuel",
+                            parent=self.root
+                        )
+                        return
+                    for _, row in df.iterrows():
+                        processo = normalizar(row.iloc[0])
+                        nome = normalizar(row.iloc[1])
+                        if nome and processo:
+                            imported.append({"nome": nome, "processo": processo})
+            elif ext == ".csv":
+                import csv
+                with open(path, "r", newline="", encoding="utf-8-sig") as csvfile:
+                    rows = list(csv.reader(csvfile))
+                if rows and [c.strip().casefold() for c in rows[0][:2]] == ["processo", "nome"]:
+                    rows = rows[1:]
+                for row in rows:
+                    if len(row) >= 2:
+                        processo, nome = normalizar(row[0]), normalizar(row[1])
+                        if nome and processo:
+                            imported.append({"nome": nome, "processo": processo})
+            elif ext == ".txt":
+                with open(path, "r", encoding="utf-8-sig") as file:
+                    for line in file:
                         line = line.strip()
                         if not line:
                             continue
-                        # formato processo;nome
-                        if ";" in line:
-                            processo, nome = [p.strip() for p in line.split(";",1)]
-                        elif "," in line:
-                            processo, nome = [p.strip() for p in line.split(",",1)]
-                        else:
-                            # se só tiver um valor, ignorar
-                            continue
-                        imported.append({"nome": nome, "processo": processo})
-            elif ext == ".csv":
-                import csv
-                with open(path, newline='', encoding='utf-8') as csvfile:
-                    reader = csv.reader(csvfile)
-                    for row in reader:
-                        if not row:
-                            continue
-                        # assume ordem processo,nome ou nome,processo - vamos tentar detectar
-                        if len(row) >= 2:
-                            a,b = row[0].strip(), row[1].strip()
-                            # heurística: se o primeiro for numérico/começa por dígito consideramos processo primeiro
-                            if a and a[0].isdigit():
-                                processo, nome = a,b
-                            else:
-                                processo, nome = b,a
-                            imported.append({"nome": nome, "processo": processo})
-            elif ext in (".xls", ".xlsx"):
-                try:
-                    import pandas as pd
-                except Exception:
-                    messagebox.showwarning("Aviso", "Para importar ficheiros Excel é necessário ter instalada a biblioteca 'pandas'. Instala-a e tenta novamente.")
-                    return
-                df = pd.read_excel(path, dtype=str)
-                # aceitar colunas em qualquer ordem: procurar colunas com 'nome' ou 'processo'
-                cols = [c.lower() for c in df.columns]
-                if 'nome' in cols and 'processo' in cols:
-                    for _, row in df.iterrows():
-                        imported.append({"nome": str(row['nome']).strip(), "processo": str(row['processo']).strip()})
-                else:
-                    # tomar as duas primeiras colunas como processo,nome ou nome,processo
-                    for _, row in df.iterrows():
-                        a = str(row.iloc[0]).strip()
-                        b = str(row.iloc[1]).strip() if len(row) > 1 else ""
-                        if a and a[0].isdigit():
-                            processo, nome = a,b
-                        else:
-                            processo, nome = b,a
-                        imported.append({"nome": nome, "processo": processo})
+                        separator = ";" if ";" in line else "," if "," in line else "|"
+                        parts = [p.strip() for p in line.split(separator, 1)]
+                        if len(parts) == 2 and parts[0].casefold() != "processo":
+                            processo, nome = normalizar(parts[0]), normalizar(parts[1])
+                            if nome and processo:
+                                imported.append({"nome": nome, "processo": processo})
             else:
-                messagebox.showerror("Erro", "Formato de ficheiro não suportado.")
+                messagebox.showerror("Formato não suportado", "Escolhe um ficheiro Excel (.xlsx/.xls), CSV ou TXT.", parent=self.root)
                 return
         except Exception as e:
-            messagebox.showerror("Erro", f"Ocorreu um erro ao importar: {e}")
+            messagebox.showerror("Erro na importação", f"Não foi possível importar os dados:\n{e}", parent=self.root)
             return
 
-        # Inserir importados na base, evitando duplicados
-        count_added = 0
+        existentes = {
+            (str(p.get("nome", "")).strip().casefold(), str(p.get("processo", "")).strip().casefold())
+            for p in self.dados.get("pessoas", [])
+        }
+        adicionados = 0
+        ignorados = 0
         for item in imported:
-            nome = item.get("nome","").strip()
-            processo = str(item.get("processo","")).strip()
-            if not nome or not processo:
+            nome, processo = item["nome"].strip(), item["processo"].strip()
+            chave = (nome.casefold(), processo.casefold())
+            if not nome or not processo or chave in existentes:
+                ignorados += 1
                 continue
-            exists = any((p["nome"].lower()==nome.lower() or str(p["processo"]).lower()==processo.lower()) for p in self.dados["pessoas"])
-            if not exists:
-                self.dados["pessoas"].append({"nome": nome, "processo": processo})
-                count_added += 1
-        self.salvar_dados()
-        messagebox.showinfo("Importação", f"Importação concluída. Registos adicionados: {count_added}")
+            self.dados.setdefault("pessoas", []).append({"nome": nome, "processo": processo})
+            existentes.add(chave)
+            adicionados += 1
+        if adicionados:
+            self.salvar_dados()
         self.atualizar_sugestoes()
+        messagebox.showinfo(
+            "Importação concluída",
+            f"Registos adicionados: {adicionados}\nRegistos ignorados (vazios ou duplicados): {ignorados}",
+            parent=self.root
+        )
 
-    # -----------------------------
-    # Histórico
-    # -----------------------------
     def mostrar_historico(self):
         if not self.historico:
             messagebox.showinfo("Info", "Não há histórico de pesquisas.")
@@ -601,39 +704,53 @@ class ConsultaApp:
     # Imprimir resultado
     # -----------------------------
     def imprimir_resultado(self):
-        # Pega texto do painel de resultados
         self.resultados_text.config(state=tk.NORMAL)
-        txt = self.resultados_text.get(1.0, tk.END).strip()
+        txt = self.resultados_text.get("1.0", tk.END).strip()
         self.resultados_text.config(state=tk.DISABLED)
-        if not txt:
-            messagebox.showinfo("Info", "Não há resultado para imprimir.")
+        if not txt or txt == "Nenhum resultado encontrado.":
+            messagebox.showinfo("Imprimir", "Não há resultados para imprimir.")
             return
         try:
-            # criar ficheiro temporário
-            tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".txt", mode='w', encoding='utf-8')
-            tmp.write(txt)
-            tmp.close()
+            # Um ficheiro temporário real é enviado à fila de impressão do sistema.
+            with tempfile.NamedTemporaryFile(
+                delete=False, suffix=".txt", prefix="livro_cadastro_", mode="w",
+                encoding="utf-8-sig", newline="\n"
+            ) as tmp:
+                tmp.write("LIVRO DE CADASTRO\n")
+                tmp.write("=" * 60 + "\n\n")
+                tmp.write(txt)
+                tmp.write("\n\nImpresso em: " + datetime.now().strftime("%d/%m/%Y %H:%M:%S") + "\n")
+                temp_path = tmp.name
+
             system = platform.system()
             if system == "Windows":
-                # pedir ao windows para imprimir (usa a aplicação associada)
-                try:
-                    os.startfile(tmp.name, "print")
-                    messagebox.showinfo("Imprimir", "Envio para impressora efetuado (Windows).")
-                except Exception as e:
-                    messagebox.showerror("Erro", f"Erro ao imprimir: {e}")
+                # Usa o verbo Print do Windows e a aplicação associada ao .txt.
+                os.startfile(temp_path, "print")
+                messagebox.showinfo(
+                    "Impressão enviada",
+                    "O documento foi enviado ao comando de impressão do Windows. "
+                    "Confirma a fila da impressora para verificar o estado."
+                )
+            elif system == "Darwin":
+                resultado = subprocess.run(["lp", temp_path], capture_output=True, text=True, timeout=30)
+                if resultado.returncode != 0:
+                    raise RuntimeError(resultado.stderr.strip() or "O comando lp falhou.")
+                messagebox.showinfo("Impressão enviada", "O documento foi enviado à fila de impressão.")
             else:
-                # tenta usar lpr
-                try:
-                    subprocess.run(["lpr", tmp.name], check=True)
-                    messagebox.showinfo("Imprimir", "Envio para impressora efetuado (Unix).")
-                except Exception:
-                    messagebox.showwarning("Aviso", "Impressão não suportada automaticamente neste SO. Abre o ficheiro temporário manualmente: " + tmp.name)
+                comando = "lp" if subprocess.call(["sh", "-c", "command -v lp >/dev/null 2>&1"]) == 0 else "lpr"
+                resultado = subprocess.run([comando, temp_path], capture_output=True, text=True, timeout=30)
+                if resultado.returncode != 0:
+                    raise RuntimeError(resultado.stderr.strip() or f"O comando {comando} falhou.")
+                messagebox.showinfo("Impressão enviada", "O documento foi enviado à fila de impressão.")
+        except FileNotFoundError:
+            messagebox.showerror(
+                "Impressora indisponível",
+                "Não foi encontrado um comando de impressão ou uma aplicação associada. "
+                "Verifica se a impressora está instalada e definida no sistema."
+            )
         except Exception as e:
-            messagebox.showerror("Erro", f"Erro ao preparar impressão: {e}")
+            messagebox.showerror("Erro de impressão", f"Não foi possível enviar o documento para impressão:\n{e}")
 
-    # -----------------------------
-    # Configurações - alterar senhas e credenciais
-    # -----------------------------
     def alterar_senha_operacao(self):
         # Janela para escolher qual senha de operação alterar
         top = tk.Toplevel(self.root)

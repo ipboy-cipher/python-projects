@@ -583,10 +583,10 @@ class ConsultaApp:
                     df = pd.read_excel(excel, sheet_name=folha, dtype=str)
                     # Formato oficial e único: processo | nome (nessa ordem).
                     colunas = [str(c).strip().casefold() for c in df.columns]
-                    if len(colunas) < 2 or colunas[0] != "processo" or colunas[1] != "nome":
+                    if len(colunas) != 2 or colunas[0] != "processo" or colunas[1] != "nome":
                         messagebox.showerror(
                             "Formato inválido",
-                            f"A planilha «{folha}» deve ter exatamente estas duas primeiras colunas, nesta ordem:\n"
+                            f"A planilha «{folha}» deve ter exatamente estas duas colunas, nesta ordem:\n"
                             "processo | nome\n\n"
                             "Exemplo:\nprocesso | nome\n1234-LA/22 | António Manuel",
                             parent=self.root

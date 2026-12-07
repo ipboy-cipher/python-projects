@@ -6,6 +6,10 @@ from datetime import datetime
 import platform
 import tempfile
 import subprocess
+import shutil
+import hashlib
+import secrets
+import zipfile
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -422,6 +426,9 @@ class ConsultaApp:
         menu_arquivo.add_command(label="Eliminar Dados", command=self._protected(self.eliminar_dados, 'eliminar'))
         menu_arquivo.add_separator()
         menu_arquivo.add_command(label="Imprimir Resultado (saída impressora)", command=self.imprimir_resultado)
+        menu_arquivo.add_separator()
+        menu_arquivo.add_command(label="Criar cópia de segurança", command=self.criar_backup_manual)
+        menu_arquivo.add_command(label="Restaurar cópia de segurança", command=self.restaurar_backup)
         menu_arquivo.add_separator()
         menu_arquivo.add_command(label="Sair", command=self.root.quit)
 

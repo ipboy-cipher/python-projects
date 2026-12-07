@@ -236,3 +236,24 @@ Cada dia que passa, sua empresa perde:
 - "Solução testada, aprovada e amada por quem usa"
 
 **Este sistema não é um gasto - é um investimento com retorno garantido!** 💎
+
+## Importação de dados (Excel)
+
+Nas folhas do Excel, utiliza **somente duas colunas**, nesta ordem exata: `processo` e `nome`. A primeira linha deve conter os cabeçalhos. Exemplo:
+
+| processo | nome |
+|---|---|
+| 1234-LA/22 | António Manuel |
+| 1211-LA/23 | Ângelo Pedro |
+
+Ao importar um ficheiro Excel, o sistema mostra as folhas/planilhas disponíveis. Seleciona uma ou várias com Ctrl + clique, ou utiliza **Selecionar todas**. Registos cujo par nome + processo já exista são ignorados.
+
+## Dependências para Excel
+
+Instala as dependências com:
+
+```bash
+python -m pip install pandas openpyxl xlrd
+```
+
+O Tkinter normalmente já vem incluído na instalação oficial do Python para Windows. A impressão envia o documento para a fila de impressão configurada no sistema operativo.

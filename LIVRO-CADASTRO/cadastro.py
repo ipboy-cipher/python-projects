@@ -17,6 +17,7 @@ STORAGE_BASE_DIR = LEGACY_BASE_DIR if os.path.isdir(LEGACY_BASE_DIR) else BASE_D
 DADOS_FILE = os.path.join(STORAGE_BASE_DIR, "dados.json")
 HISTORICO_FILE = os.path.join(STORAGE_BASE_DIR, "data", "historico.json")
 CREDENTIALS_FILE = os.path.join(STORAGE_BASE_DIR, "data", "credentials.json")
+BACKUP_DIR = os.path.join(STORAGE_BASE_DIR, "data", "backups")
 
 # Coloca aqui o caminho da imagem da empresa (ex: r"C:/minha_empresa/logo.png") ou deixa "" para não mostrar.
 COMPANY_IMAGE_PATH = "C:/Users/HP/Programação/Tabela/assets/igca.png"  #  CAMINHO DA IMAGEM AQUI se desejar
@@ -52,27 +53,74 @@ ensure_files_exist()
 class ConsultaApp:
     def __init__(self, root):
         self.root = root
-        self.root.geometry("900x650")
+        self.root.geometry("980x720")
+        self.root.minsize(820, 600)
+        self.root.configure(bg="#F3F6FA")
+        self._configure_style()
         self.load_credentials()
         self.dados = self.carregar_dados()
         self.historico = self.carregar_historico()
         self.current_user = None
+        self._new_recovery_code = None
+        if not self.credentials.get("recovery_key_hash"):
+            self._new_recovery_code = secrets.token_hex(4).upper()
+            self.credentials["recovery_key_hash"] = hashlib.sha256(self._new_recovery_code.encode("utf-8")).hexdigest()
+            self.credentials["recovery_code_created"] = datetime.now().isoformat(timespec="seconds")
+            self.save_credentials(create_backup=False)
+        os.makedirs(BACKUP_DIR, exist_ok=True)
         self.setup_interface_login()
         try:
-            self.root.iconbitmap(os.path.join(BASE_DIR, "C:/Users/HP/Programação/Tabela/assets/Logo.ico"))
-        except:
+            icon_path = os.path.join(BASE_DIR, "assets", "Logo.ico")
+            if not os.path.exists(icon_path):
+                icon_path = os.path.join(STORAGE_BASE_DIR, "assets", "Logo.ico")
+            if os.path.exists(icon_path):
+                self.root.iconbitmap(icon_path)
+        except Exception:
             pass
+        if self._new_recovery_code:
+            self.root.after(350, self._show_recovery_code_once)
 
-    # -----------------------------
-    # Carregamento / salvamento
-    # -----------------------------
+    def _configure_style(self):
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")
+        except tk.TclError:
+            pass
+        style.configure("TFrame", background="#F3F6FA")
+        style.configure("TLabel", background="#F3F6FA", foreground="#1E293B", font=("Arial", 10))
+        style.configure("Title.TLabel", background="#F3F6FA", foreground="#123B68", font=("Arial", 22, "bold"))
+        style.configure("Subtitle.TLabel", background="#F3F6FA", foreground="#64748B", font=("Arial", 10))
+        style.configure("TButton", font=("Arial", 10), padding=(10, 7))
+        style.configure("Primary.TButton", font=("Arial", 10, "bold"), padding=(12, 8))
+        style.configure("TEntry", padding=7)
+        style.configure("Treeview", font=("Arial", 10), rowheight=26)
+        style.configure("Treeview.Heading", font=("Arial", 10, "bold"))
+
+    def _show_recovery_code_once(self):
+        if not self._new_recovery_code:
+            return
+        messagebox.showwarning(
+            "Código de recuperação — guardar agora",
+            "Foi criado um código de recuperação para esta instalação. Guarda-o num local seguro; "
+            "não será mostrado novamente. Permite redefinir o utilizador e a palavra-passe.\n\n"
+            f"CÓDIGO: {self._new_recovery_code}\n\n"
+            "Credenciais iniciais: Admin / Admin123. Altera a palavra-passe após entrares.",
+            parent=self.root
+        )
+        self._new_recovery_code = None
+
     def load_credentials(self):
         with open(CREDENTIALS_FILE, 'r', encoding='utf-8') as f:
             self.credentials = json.load(f)
 
-    def save_credentials(self):
-        with open(CREDENTIALS_FILE, 'w', encoding='utf-8') as f:
+    def save_credentials(self, create_backup=True):
+        if create_backup and os.path.exists(CREDENTIALS_FILE):
+            self._create_backup(reason="antes_de_alterar_credenciais")
+        os.makedirs(os.path.dirname(CREDENTIALS_FILE), exist_ok=True)
+        temp_path = CREDENTIALS_FILE + ".tmp"
+        with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(self.credentials, f, indent=2, ensure_ascii=False)
+        os.replace(temp_path, CREDENTIALS_FILE)
 
     def carregar_dados(self):
         if os.path.exists(DADOS_FILE):
@@ -87,10 +135,82 @@ class ConsultaApp:
         return []
 
     def salvar_dados(self):
-        # ordenar alfabeticamente por nome antes de salvar
-        self.dados["pessoas"].sort(key=lambda x: x["nome"].lower())
-        with open(DADOS_FILE, 'w', encoding='utf-8') as f:
+        if os.path.exists(DADOS_FILE):
+            self._create_backup(reason="antes_de_guardar_dados")
+        self.dados["pessoas"].sort(key=lambda x: x.get("nome", "").lower())
+        os.makedirs(os.path.dirname(DADOS_FILE), exist_ok=True)
+        temp_path = DADOS_FILE + ".tmp"
+        with open(temp_path, "w", encoding="utf-8") as f:
             json.dump(self.dados, f, indent=2, ensure_ascii=False)
+        os.replace(temp_path, DADOS_FILE)
+
+    def _create_backup(self, reason="manual"):
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        backup_path = os.path.join(BACKUP_DIR, f"livro_cadastro_{timestamp}_{reason}.zip")
+        try:
+            with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                if os.path.exists(DADOS_FILE):
+                    archive.write(DADOS_FILE, arcname="dados.json")
+                if os.path.exists(HISTORICO_FILE):
+                    archive.write(HISTORICO_FILE, arcname="historico.json")
+            backups = sorted(
+                [os.path.join(BACKUP_DIR, n) for n in os.listdir(BACKUP_DIR) if n.lower().endswith(".zip")],
+                key=os.path.getmtime, reverse=True
+            )
+            for old in backups[30:]:
+                try: os.remove(old)
+                except OSError: pass
+            return backup_path
+        except Exception as exc:
+            raise RuntimeError(f"Não foi possível criar a cópia de segurança: {exc}") from exc
+
+    def criar_backup_manual(self):
+        try:
+            backup_path = self._create_backup(reason="manual")
+            destino = filedialog.asksaveasfilename(
+                parent=self.root, title="Guardar cópia de segurança", defaultextension=".zip",
+                initialfile=os.path.basename(backup_path), filetypes=[("Backup ZIP", "*.zip")]
+            )
+            if not destino: return
+            shutil.copy2(backup_path, destino)
+            messagebox.showinfo("Backup concluído", f"Cópia guardada em:\n{destino}", parent=self.root)
+        except Exception as exc:
+            messagebox.showerror("Erro no backup", str(exc), parent=self.root)
+
+    def restaurar_backup(self):
+        path = filedialog.askopenfilename(
+            parent=self.root, title="Selecionar cópia de segurança",
+            filetypes=[("Backup ZIP", "*.zip")]
+        )
+        if not path: return
+        if not messagebox.askyesno(
+            "Confirmar recuperação",
+            "Os dados e o histórico atuais serão substituídos. Será criada uma cópia dos dados atuais antes de restaurar. Continuar?",
+            parent=self.root
+        ): return
+        try:
+            with zipfile.ZipFile(path, "r") as archive:
+                names = set(archive.namelist())
+                if "dados.json" not in names: raise ValueError("O backup não contém dados.json.")
+                dados_backup = json.loads(archive.read("dados.json").decode("utf-8"))
+                historico_backup = json.loads(archive.read("historico.json").decode("utf-8")) if "historico.json" in names else []
+            if not isinstance(dados_backup, dict) or not isinstance(dados_backup.get("pessoas"), list):
+                raise ValueError("Estrutura de dados inválida no backup.")
+            if not isinstance(historico_backup, list): raise ValueError("Estrutura de histórico inválida.")
+            if os.path.exists(DADOS_FILE): self._create_backup(reason="antes_de_restaurar")
+            os.makedirs(os.path.dirname(DADOS_FILE), exist_ok=True)
+            with open(DADOS_FILE, "w", encoding="utf-8") as f: json.dump(dados_backup, f, indent=2, ensure_ascii=False)
+            with open(HISTORICO_FILE, "w", encoding="utf-8") as f: json.dump(historico_backup, f, indent=2, ensure_ascii=False)
+            self.dados, self.historico = dados_backup, historico_backup
+            if hasattr(self, "lista_sugestoes"): self.atualizar_sugestoes()
+            if hasattr(self, "resultados_text"):
+                self.resultados_text.config(state=tk.NORMAL)
+                self.resultados_text.delete("1.0", tk.END)
+                self.resultados_text.config(state=tk.DISABLED)
+            messagebox.showinfo("Recuperação concluída", "Dados e histórico restaurados.", parent=self.root)
+        except Exception as exc:
+            messagebox.showerror("Erro na recuperação", f"Não foi possível restaurar o backup:\n{exc}", parent=self.root)
 
     def salvar_historico(self):
         with open(HISTORICO_FILE, 'w', encoding='utf-8') as f:
@@ -110,31 +230,74 @@ class ConsultaApp:
     # Login
     # -----------------------------
     def setup_interface_login(self):
-        for w in self.root.winfo_children():
-            w.destroy()
-        self.root.title("Sistema de Consulta - Login")
-        frame = ttk.Frame(self.root, padding=20)
-        frame.place(relx=0.5, rely=0.5, anchor=tk.CENTER)
-
-        ttk.Label(frame, text="Usuário:").grid(row=0, column=0, pady=5, sticky=tk.W)
-        self.user_entry = ttk.Entry(frame, width=30)
-        self.user_entry.grid(row=0, column=1, pady=5)
-
-        ttk.Label(frame, text="Senha:").grid(row=1, column=0, pady=5, sticky=tk.W)
-        self.senha_entry = ttk.Entry(frame, show="*", width=30)
-        self.senha_entry.grid(row=1, column=1, pady=5)
-
-        ttk.Button(frame, text="Entrar", command=self.verificar_login).grid(
-            row=2, column=0, columnspan=2, pady=15
-        )
-
-        # Setas verticais alternam entre os campos; Enter avança ou autentica.
+        for w in self.root.winfo_children(): w.destroy()
+        self.root.title("Livro de Cadastro | Acesso seguro")
+        self.root.configure(bg="#F3F6FA")
+        outer = tk.Frame(self.root, bg="#F3F6FA")
+        outer.pack(fill=tk.BOTH, expand=True)
+        card = tk.Frame(outer, bg="#FFFFFF", highlightbackground="#DCE5F0", highlightthickness=1)
+        card.place(relx=0.5, rely=0.48, anchor=tk.CENTER, width=470, height=480)
+        tk.Label(card, text="LIVRO DE CADASTRO", bg="#FFFFFF", fg="#123B68",
+                 font=("Arial", 21, "bold")).pack(pady=(34, 4))
+        tk.Label(card, text="SISTEMA DE GESTÃO DE REGISTOS", bg="#FFFFFF", fg="#64748B",
+                 font=("Arial", 9, "bold")).pack(pady=(0, 25))
+        form = tk.Frame(card, bg="#FFFFFF")
+        form.pack(fill=tk.X, padx=42)
+        tk.Label(form, text="Utilizador", bg="#FFFFFF", fg="#334155", font=("Arial", 10, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        self.user_entry = ttk.Entry(form, width=34)
+        self.user_entry.pack(fill=tk.X, ipady=3, pady=(0, 16))
+        tk.Label(form, text="Palavra-passe", bg="#FFFFFF", fg="#334155", font=("Arial", 10, "bold")).pack(anchor=tk.W, pady=(0, 5))
+        self.senha_entry = ttk.Entry(form, show="*", width=34)
+        self.senha_entry.pack(fill=tk.X, ipady=3)
+        ttk.Button(card, text="Entrar no sistema", style="Primary.TButton", command=self.verificar_login).pack(fill=tk.X, padx=42, pady=(24, 10))
+        ttk.Button(card, text="Esqueci-me dos dados de acesso", command=self.recuperar_acesso).pack(fill=tk.X, padx=42, pady=(0, 6))
+        tk.Label(card, text="Acesso restrito • Guarde o seu código de recuperação", bg="#FFFFFF", fg="#64748B", font=("Arial", 8)).pack(pady=(9, 0))
         self.user_entry.bind("<Down>", lambda e: (self.senha_entry.focus_set(), "break")[1])
         self.senha_entry.bind("<Up>", lambda e: (self.user_entry.focus_set(), "break")[1])
         self.user_entry.bind("<Return>", lambda e: (self.senha_entry.focus_set(), "break")[1])
         self.senha_entry.bind("<Return>", lambda e: (self.verificar_login(), "break")[1])
         self.root.bind("<Return>", lambda e: self.verificar_login() if self.root.focus_get() not in (self.user_entry, self.senha_entry) else None)
         self.user_entry.focus_set()
+
+    def recuperar_acesso(self):
+        top = tk.Toplevel(self.root)
+        top.title("Recuperação segura de acesso")
+        top.geometry("460x390")
+        top.resizable(False, False)
+        top.transient(self.root)
+        top.grab_set()
+        ttk.Label(top, text="RECUPERAR ACESSO", font=("Arial", 15, "bold")).pack(pady=(20, 8))
+        ttk.Label(top, text="Introduza o código de recuperação criado para esta instalação.\nSem esse código, a recuperação automática não é possível.",
+                  justify=tk.CENTER).pack(padx=18, pady=(0, 14))
+        ttk.Label(top, text="Código de recuperação:").pack(anchor=tk.W, padx=34)
+        recovery_entry = ttk.Entry(top, width=34, show="*")
+        recovery_entry.pack(fill=tk.X, padx=34, pady=(4, 12))
+        ttk.Label(top, text="Novo nome de utilizador:").pack(anchor=tk.W, padx=34)
+        new_user = ttk.Entry(top, width=34)
+        new_user.pack(fill=tk.X, padx=34, pady=(4, 10))
+        ttk.Label(top, text="Nova palavra-passe (mínimo 8 caracteres):").pack(anchor=tk.W, padx=34)
+        new_pass = ttk.Entry(top, width=34, show="*")
+        new_pass.pack(fill=tk.X, padx=34, pady=(4, 12))
+        def reset():
+            recovery = recovery_entry.get().strip().upper()
+            digest = hashlib.sha256(recovery.encode("utf-8")).hexdigest()
+            if not secrets.compare_digest(digest, str(self.credentials.get("recovery_key_hash", ""))):
+                messagebox.showerror("Código inválido", "O código de recuperação não está correto.", parent=top)
+                return
+            username, password = new_user.get().strip(), new_pass.get()
+            if not username or len(password) < 8:
+                messagebox.showwarning("Dados inválidos", "Indica um utilizador e uma palavra-passe com pelo menos 8 caracteres.", parent=top)
+                return
+            new_code = secrets.token_hex(4).upper()
+            self.credentials["login_user"] = username
+            self.credentials["login_pass"] = password
+            self.credentials["recovery_key_hash"] = hashlib.sha256(new_code.encode("utf-8")).hexdigest()
+            self.credentials["recovery_code_created"] = datetime.now().isoformat(timespec="seconds")
+            self.save_credentials()
+            messagebox.showinfo("Acesso recuperado", f"Credenciais redefinidas. O novo código de recuperação é:\n\n{new_code}\n\nGuarda-o agora; o anterior deixou de funcionar.", parent=top)
+            top.destroy()
+        ttk.Button(top, text="Redefinir credenciais", style="Primary.TButton", command=reset).pack(pady=(2, 14))
+        recovery_entry.focus_set()
 
     def verificar_login(self):
         user = self.user_entry.get().strip()

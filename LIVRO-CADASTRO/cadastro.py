@@ -31,6 +31,13 @@ def _verify_password(password, stored):
 def _sha256_bytes(data): return hashlib.sha256(data).hexdigest()
 
 
+def _recovery_digest(code): return hashlib.sha256(code.strip().upper().encode("utf-8")).hexdigest()
+
+
+def _verify_recovery_code(code, expected_hash):
+    return secrets.compare_digest(_recovery_digest(code), str(expected_hash or ""))
+
+
 def _validate_backup_archive(path):
     with zipfile.ZipFile(path, "r") as archive:
         bad_member = archive.testzip()
@@ -339,8 +346,7 @@ class ConsultaApp:
         new_pass.pack(fill=tk.X, padx=34, pady=(4, 12))
         def reset():
             recovery = recovery_entry.get().strip().upper()
-            digest = hashlib.sha256(recovery.encode("utf-8")).hexdigest()
-            if not secrets.compare_digest(digest, str(self.credentials.get("recovery_key_hash", ""))):
+            if not _verify_recovery_code(recovery, self.credentials.get("recovery_key_hash")):
                 messagebox.showerror("Código inválido", "O código de recuperação não está correto.", parent=top)
                 return
             username, password = new_user.get().strip(), new_pass.get()
@@ -350,7 +356,7 @@ class ConsultaApp:
             new_code = secrets.token_hex(4).upper()
             self.credentials["login_user"] = username
             self.credentials["login_pass"] = _password_record(password)
-            self.credentials["recovery_key_hash"] = hashlib.sha256(new_code.encode("utf-8")).hexdigest()
+            self.credentials["recovery_key_hash"] = _recovery_digest(new_code)
             self.credentials["recovery_code_created"] = datetime.now().isoformat(timespec="seconds")
             self.save_credentials()
             messagebox.showinfo("Acesso recuperado", f"Credenciais redefinidas. O novo código de recuperação é:\n\n{new_code}\n\nGuarda-o agora; o anterior deixou de funcionar.", parent=top)
@@ -1017,6 +1023,9 @@ class ConsultaApp:
             new_pwd = simpledialog.askstring("Nova senha", f"Digite a nova senha para operação '{key}':", show='*', parent=top)
             if new_pwd is None:
                 return
+            if len(new_pwd) < 8:
+                messagebox.showwarning("Senha fraca", "Utiliza pelo menos 8 caracteres.", parent=top)
+                return
             self.credentials["operation_passwords"][key] = _password_record(new_pwd)
             self.save_credentials()
             messagebox.showinfo("Sucesso", f"Senha da operação '{key}' alterada com sucesso.")
@@ -1044,8 +1053,11 @@ class ConsultaApp:
         new_user = simpledialog.askstring("Novo usuário", "Digite novo usuário:", parent=top)
         if new_user is None:
             top.destroy(); return
-        new_pass = simpledialog.askstring("Nova senha", "Digite nova senha:", show='*', parent=top)
+        new_pass = simpledialog.askstring("Nova senha", "Digite nova senha (mínimo 8 caracteres):", show='*', parent=top)
         if new_pass is None:
+            top.destroy(); return
+        if not new_user.strip() or len(new_pass) < 8:
+            messagebox.showwarning("Dados inválidos", "Indica um utilizador e uma palavra-passe com pelo menos 8 caracteres.", parent=top)
             top.destroy(); return
         self.credentials["login_user"] = new_user.strip()
         self.credentials["login_pass"] = _password_record(new_pass)

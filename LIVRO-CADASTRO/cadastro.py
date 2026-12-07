@@ -10,6 +10,44 @@ import shutil
 import hashlib
 import secrets
 import zipfile
+import hmac
+
+
+def _password_record(password, iterations=310000):
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+    return {"scheme": "pbkdf2_sha256", "iterations": iterations, "salt": salt.hex(), "hash": digest.hex()}
+
+
+def _verify_password(password, stored):
+    if isinstance(stored, dict) and stored.get("scheme") == "pbkdf2_sha256":
+        try:
+            digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(stored["salt"]), int(stored.get("iterations", 310000)))
+            return hmac.compare_digest(digest.hex(), str(stored.get("hash", "")))
+        except (ValueError, TypeError, KeyError): return False
+    return isinstance(stored, str) and hmac.compare_digest(password, stored)
+
+
+def _sha256_bytes(data): return hashlib.sha256(data).hexdigest()
+
+
+def _validate_backup_archive(path):
+    with zipfile.ZipFile(path, "r") as archive:
+        bad_member = archive.testzip()
+        if bad_member: raise ValueError(f"Arquivo ZIP danificado: {bad_member}")
+        names = set(archive.namelist())
+        if "dados.json" not in names: raise ValueError("O backup não contém dados.json.")
+        raw_data = archive.read("dados.json")
+        raw_history = archive.read("historico.json") if "historico.json" in names else b"[]"
+        dados = json.loads(raw_data.decode("utf-8")); historico = json.loads(raw_history.decode("utf-8"))
+        if not isinstance(dados, dict) or not isinstance(dados.get("pessoas"), list): raise ValueError("Estrutura de dados inválida no backup.")
+        if not isinstance(historico, list): raise ValueError("Estrutura de histórico inválida no backup.")
+        if "manifest.json" in names:
+            manifest = json.loads(archive.read("manifest.json").decode("utf-8")); expected = manifest.get("sha256", {})
+            if expected.get("dados.json") != _sha256_bytes(raw_data): raise ValueError("Falha de integridade: checksum de dados.json não coincide.")
+            if expected.get("historico.json") != _sha256_bytes(raw_history): raise ValueError("Falha de integridade: checksum de historico.json não coincide.")
+            return dados, historico, True
+        return dados, historico, False
 
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -40,13 +78,10 @@ def ensure_files_exist():
         # Padrões: usuário Admin / senha Admin123 ; senha de operações padrão "000"
         cred = {
             "login_user": "Admin",
-            "login_pass": "Admin123",
+            "login_pass": _password_record("Admin123"),
             "operation_passwords": {
-                "editar": "000",
-                "eliminar": "000",
-                "novo": "000",
-                "importar": "000",
-                "limpar_historico": "000"
+                "editar": _password_record("000"), "eliminar": _password_record("000"), "novo": _password_record("000"),
+                "importar": _password_record("000"), "limpar_historico": _password_record("000")
             }
         }
         with open(CREDENTIALS_FILE, 'w', encoding='utf-8') as f:
@@ -114,8 +149,14 @@ class ConsultaApp:
         self._new_recovery_code = None
 
     def load_credentials(self):
-        with open(CREDENTIALS_FILE, 'r', encoding='utf-8') as f:
-            self.credentials = json.load(f)
+        with open(CREDENTIALS_FILE, "r", encoding="utf-8") as f: self.credentials = json.load(f)
+        changed = False
+        if isinstance(self.credentials.get("login_pass"), str):
+            self.credentials["login_pass"] = _password_record(self.credentials["login_pass"]); changed = True
+        passwords = self.credentials.setdefault("operation_passwords", {})
+        for key, value in list(passwords.items()):
+            if isinstance(value, str): passwords[key] = _password_record(value); changed = True
+        if changed: self.save_credentials(create_backup=False)
 
     def save_credentials(self, create_backup=True):
         if create_backup and os.path.exists(CREDENTIALS_FILE):
@@ -151,23 +192,30 @@ class ConsultaApp:
     def _create_backup(self, reason="manual"):
         os.makedirs(BACKUP_DIR, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        backup_path = os.path.join(BACKUP_DIR, f"livro_cadastro_{timestamp}_{reason}.zip")
+        backup_path = os.path.join(BACKUP_DIR, f"livro_cadastro_{timestamp}_{reason}.zip"); temp_path = backup_path + ".tmp"
         try:
-            with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-                if os.path.exists(DADOS_FILE):
-                    archive.write(DADOS_FILE, arcname="dados.json")
-                if os.path.exists(HISTORICO_FILE):
-                    archive.write(HISTORICO_FILE, arcname="historico.json")
-            backups = sorted(
-                [os.path.join(BACKUP_DIR, n) for n in os.listdir(BACKUP_DIR) if n.lower().endswith(".zip")],
-                key=os.path.getmtime, reverse=True
-            )
+            payloads = {}
+            if os.path.exists(DADOS_FILE):
+                with open(DADOS_FILE, "rb") as f: payloads["dados.json"] = f.read()
+            if os.path.exists(HISTORICO_FILE):
+                with open(HISTORICO_FILE, "rb") as f: payloads["historico.json"] = f.read()
+            payloads.setdefault("dados.json", b'{"pessoas": []}'); payloads.setdefault("historico.json", b'[]')
+            manifest = {"format":"livro-cadastro-backup-v1","created_at":datetime.now().isoformat(timespec="seconds"),"reason":reason,"sha256":{k:_sha256_bytes(v) for k,v in payloads.items()}}
+            with zipfile.ZipFile(temp_path,"w",compression=zipfile.ZIP_DEFLATED) as archive:
+                for name,data in payloads.items(): archive.writestr(name,data)
+                archive.writestr("manifest.json",json.dumps(manifest,indent=2).encode("utf-8"))
+            os.replace(temp_path,backup_path); _validate_backup_archive(backup_path)
+            backups=sorted([os.path.join(BACKUP_DIR,n) for n in os.listdir(BACKUP_DIR) if n.lower().endswith(".zip")],key=os.path.getmtime,reverse=True)
             for old in backups[30:]:
                 try: os.remove(old)
                 except OSError: pass
+            if hasattr(self,"registrar_auditoria"): self.registrar_auditoria("backup_created",{"file":os.path.basename(backup_path),"verified":True})
             return backup_path
         except Exception as exc:
-            raise RuntimeError(f"Não foi possível criar a cópia de segurança: {exc}") from exc
+            try:
+                if os.path.exists(temp_path): os.remove(temp_path)
+            except OSError: pass
+            raise RuntimeError(f"Não foi possível criar/verificar a cópia de segurança: {exc}") from exc
 
     def criar_backup_manual(self):
         try:
@@ -194,14 +242,7 @@ class ConsultaApp:
             parent=self.root
         ): return
         try:
-            with zipfile.ZipFile(path, "r") as archive:
-                names = set(archive.namelist())
-                if "dados.json" not in names: raise ValueError("O backup não contém dados.json.")
-                dados_backup = json.loads(archive.read("dados.json").decode("utf-8"))
-                historico_backup = json.loads(archive.read("historico.json").decode("utf-8")) if "historico.json" in names else []
-            if not isinstance(dados_backup, dict) or not isinstance(dados_backup.get("pessoas"), list):
-                raise ValueError("Estrutura de dados inválida no backup.")
-            if not isinstance(historico_backup, list): raise ValueError("Estrutura de histórico inválida.")
+            dados_backup, historico_backup, integridade_verificada = _validate_backup_archive(path)
             if os.path.exists(DADOS_FILE): self._create_backup(reason="antes_de_restaurar")
             os.makedirs(os.path.dirname(DADOS_FILE), exist_ok=True)
             with open(DADOS_FILE, "w", encoding="utf-8") as f: json.dump(dados_backup, f, indent=2, ensure_ascii=False)
@@ -212,9 +253,23 @@ class ConsultaApp:
                 self.resultados_text.config(state=tk.NORMAL)
                 self.resultados_text.delete("1.0", tk.END)
                 self.resultados_text.config(state=tk.DISABLED)
-            messagebox.showinfo("Recuperação concluída", "Dados e histórico restaurados.", parent=self.root)
+            self.registrar_auditoria("backup_restored", {"file": os.path.basename(path), "checksums_verified": integridade_verificada})
+            msg = "Dados e histórico restaurados; checksums verificados." if integridade_verificada else "Dados e histórico restaurados. Backup antigo sem checksums; apenas a estrutura foi validada."
+            messagebox.showinfo("Recuperação concluída", msg, parent=self.root)
         except Exception as exc:
             messagebox.showerror("Erro na recuperação", f"Não foi possível restaurar o backup:\n{exc}", parent=self.root)
+
+    def registrar_auditoria(self, evento, detalhes=None, utilizador=None):
+        audit_path = os.path.join(STORAGE_BASE_DIR, "data", "auditoria.jsonl"); os.makedirs(os.path.dirname(audit_path), exist_ok=True)
+        previous_hash = "0" * 64
+        if os.path.exists(audit_path):
+            try:
+                with open(audit_path, "rb") as f: lines = [line for line in f.read().splitlines() if line.strip()]
+                if lines: previous_hash = str(json.loads(lines[-1].decode("utf-8")).get("hash", previous_hash))
+            except Exception: previous_hash = "AUDIT_CHAIN_WARNING"
+        record = {"timestamp":datetime.now().astimezone().isoformat(timespec="seconds"),"user":utilizador if utilizador is not None else getattr(self,"current_user",None),"event":str(evento),"details":detalhes or {},"previous_hash":previous_hash}
+        record["hash"] = _sha256_bytes(json.dumps(record,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode("utf-8"))
+        with open(audit_path,"a",encoding="utf-8",newline="\n") as f: f.write(json.dumps(record,ensure_ascii=False,sort_keys=True)+"\n")
 
     def salvar_historico(self):
         with open(HISTORICO_FILE, 'w', encoding='utf-8') as f:
@@ -294,7 +349,7 @@ class ConsultaApp:
                 return
             new_code = secrets.token_hex(4).upper()
             self.credentials["login_user"] = username
-            self.credentials["login_pass"] = password
+            self.credentials["login_pass"] = _password_record(password)
             self.credentials["recovery_key_hash"] = hashlib.sha256(new_code.encode("utf-8")).hexdigest()
             self.credentials["recovery_code_created"] = datetime.now().isoformat(timespec="seconds")
             self.save_credentials()
@@ -306,12 +361,14 @@ class ConsultaApp:
     def verificar_login(self):
         user = self.user_entry.get().strip()
         senha = self.senha_entry.get().strip()
-        if user == self.credentials.get("login_user") and senha == self.credentials.get("login_pass"):
+        if user == self.credentials.get("login_user") and _verify_password(senha, self.credentials.get("login_pass")):
             self.current_user = user
+            self.registrar_auditoria("login_success")
             self.root.unbind('<Return>')
             self.setup_interface_principal()
             messagebox.showinfo("Bem-vindo", f"Bem-vindo {self.current_user}")
         else:
+            self.registrar_auditoria("login_failure", {"username_attempt": user[:80]}, utilizador=None)
             messagebox.showerror("Erro", "Usuário ou senha incorretos!")
             self.senha_entry.delete(0, tk.END)
 
@@ -331,7 +388,7 @@ class ConsultaApp:
         # TÍTULO no centro superior (Livro de Cadastro) - cor azul
         title_label = ttk.Label(main_frame, text="Livro de Cadastro", font=('Arial', 18, 'bold'))
         title_label.pack(anchor=tk.N)
-        title_label.configure(foreground="blue")
+        title_label.configure(foreground="#123B68")
 
         # --- Colocar aqui a imagem da empresa (se forneceres um caminho)
         # Se quiseres colocar a imagem, define COMPANY_IMAGE_PATH no topo do ficheiro com o caminho da imagem
@@ -449,9 +506,11 @@ class ConsultaApp:
             senha = simpledialog.askstring("Senha", "Digite a senha de operação:", show='*', parent=self.root)
             if senha is None:
                 return
-            if senha == required:
+            if _verify_password(senha, required):
+                self.registrar_auditoria("operation_authorized", {"operation": operation_key})
                 return func(*args, **kwargs)
             else:
+                self.registrar_auditoria("operation_denied", {"operation": operation_key})
                 messagebox.showerror("Erro", "Senha de operação incorreta!")
         return wrapper
 
@@ -865,7 +924,7 @@ class ConsultaApp:
             senha = simpledialog.askstring("Senha", "Digite a senha para limpar o histórico:", show='*', parent=top)
             if senha is None:
                 return
-            if senha == senha_req:
+            if _verify_password(senha, senha_req):
                 if messagebox.askyesno("Confirmar", "Tem certeza que deseja limpar o histórico?"):
                     self.historico = []
                     self.salvar_historico()
@@ -952,13 +1011,13 @@ class ConsultaApp:
             pwd = simpledialog.askstring("Confirmação", "Digite a senha atual:", show='*', parent=top)
             if pwd is None:
                 return
-            if user != self.credentials.get("login_user") or pwd != self.credentials.get("login_pass"):
+            if user != self.credentials.get("login_user") or not _verify_password(pwd, self.credentials.get("login_pass")):
                 messagebox.showerror("Erro", "Usuário ou senha de confirmação incorretos.")
                 return
             new_pwd = simpledialog.askstring("Nova senha", f"Digite a nova senha para operação '{key}':", show='*', parent=top)
             if new_pwd is None:
                 return
-            self.credentials["operation_passwords"][key] = new_pwd
+            self.credentials["operation_passwords"][key] = _password_record(new_pwd)
             self.save_credentials()
             messagebox.showinfo("Sucesso", f"Senha da operação '{key}' alterada com sucesso.")
             top.destroy()
@@ -978,7 +1037,7 @@ class ConsultaApp:
         pass_current = simpledialog.askstring("Senha atual", "Digite sua senha atual:", show='*', parent=top)
         if pass_current is None:
             top.destroy(); return
-        if user_current != self.credentials.get("login_user") or pass_current != self.credentials.get("login_pass"):
+        if user_current != self.credentials.get("login_user") or not _verify_password(pass_current, self.credentials.get("login_pass")):
             messagebox.showerror("Erro", "Usuário ou senha atual incorretos.")
             top.destroy(); return
         # pedir novos
@@ -988,9 +1047,10 @@ class ConsultaApp:
         new_pass = simpledialog.askstring("Nova senha", "Digite nova senha:", show='*', parent=top)
         if new_pass is None:
             top.destroy(); return
-        self.credentials["login_user"] = new_user
-        self.credentials["login_pass"] = new_pass
+        self.credentials["login_user"] = new_user.strip()
+        self.credentials["login_pass"] = _password_record(new_pass)
         self.save_credentials()
+        self.registrar_auditoria("login_credentials_changed")
         messagebox.showinfo("Sucesso", "Credenciais de login alteradas com sucesso. Irá utilizar as novas credenciais no próximo login.")
         top.destroy()
 

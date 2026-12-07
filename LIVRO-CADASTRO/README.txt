@@ -257,3 +257,27 @@ python -m pip install pandas openpyxl xlrd
 ```
 
 O Tkinter normalmente já vem incluído na instalação oficial do Python para Windows. A impressão envia o documento para a fila de impressão configurada no sistema operativo.
+
+
+# Segurança, cópias de segurança e recuperação
+
+## Primeiro acesso
+- Utilizador inicial: `Admin`
+- Palavra-passe inicial: `Admin123`
+- Palavras-passe iniciais das operações protegidas: `000`
+
+Altera as credenciais iniciais assim que entrares no sistema. A palavra-passe inicial é uma predefinição de instalação e não deve ser mantida num ambiente real partilhado.
+
+## Código de recuperação
+Na primeira execução da versão com recuperação, a aplicação apresenta um código de recuperação único. Guarda-o num local seguro fora do computador. O código é apresentado uma vez e não é possível reconstruí-lo a partir do hash guardado localmente.
+
+No ecrã de login, seleciona **Esqueci-me dos dados de acesso** e introduz o código para definir um novo utilizador e uma nova palavra-passe (mínimo de 8 caracteres). Após a recuperação, a aplicação gera um novo código; guarda-o e substitui o anterior. Sem o código de recuperação ou acesso administrativo aos ficheiros locais, não existe recuperação automática segura.
+
+## Backup e restauro
+- O menu **Arquivo → Criar cópia de segurança** cria uma cópia ZIP que podes guardar noutra localização.
+- O menu **Arquivo → Restaurar cópia de segurança** permite escolher um ZIP e restaurar dados e histórico.
+- Antes de guardar dados ou restaurar uma cópia, o programa cria cópias locais de segurança.
+- São mantidas até 30 cópias automáticas na pasta `data/backups` dentro da localização de armazenamento ativa.
+- As cópias incluem `dados.json` e `historico.json`; não incluem as credenciais de login.
+
+**Boa prática:** copia periodicamente o ZIP para uma pen USB ou outro dispositivo seguro. Um backup guardado apenas no mesmo disco não protege contra avaria ou perda do computador.

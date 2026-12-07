@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import zipfile
 
-from cadastro import _password_record, _verify_password, _recovery_digest, _verify_recovery_code, _sha256_bytes, _validate_backup_archive
+from cadastro import _password_record, _verify_password, _recovery_digest, _verify_recovery_code, _sha256_bytes, _validate_backup_archive, _verify_audit_file
 
 class AuthenticationTests(unittest.TestCase):
     def test_password_hash_accepts_correct_password(self):
@@ -56,5 +56,25 @@ class BackupIntegrityTests(unittest.TestCase):
             with zipfile.ZipFile(path,"w") as archive:
                 archive.writestr("dados.json",b"not-json"); archive.writestr("historico.json",b"[]")
             with self.assertRaises(Exception): _validate_backup_archive(path)
+
+
+class AuditIntegrityTests(unittest.TestCase):
+    def test_audit_chain_accepts_valid_records_and_detects_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "auditoria.jsonl")
+            previous = "0" * 64
+            records = []
+            for event in ("login_success", "record_created"):
+                record = {"timestamp":"2026-12-07T10:00:00+01:00","user":"Admin","event":event,"details":{},"previous_hash":previous}
+                record["hash"] = _sha256_bytes(json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+                previous = record["hash"]
+                records.append(record)
+            with open(path, "w", encoding="utf-8") as stream:
+                for record in records: stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\\n")
+            self.assertEqual(_verify_audit_file(path), (True, 2))
+            records[0]["event"] = "alterado"
+            with open(path, "w", encoding="utf-8") as stream:
+                for record in records: stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\\n")
+            self.assertEqual(_verify_audit_file(path), (False, 1))
 
 if __name__ == "__main__": unittest.main(verbosity=2)

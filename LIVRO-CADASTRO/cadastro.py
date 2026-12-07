@@ -38,6 +38,21 @@ def _verify_recovery_code(code, expected_hash):
     return secrets.compare_digest(_recovery_digest(code), str(expected_hash or ""))
 
 
+def _verify_audit_file(path):
+    if not os.path.exists(path): return True, 0
+    previous = "0" * 64
+    with open(path, "r", encoding="utf-8") as stream:
+        for line_number, line in enumerate(stream, 1):
+            if not line.strip(): continue
+            record = json.loads(line)
+            stored_hash = record.pop("hash", None)
+            if record.get("previous_hash") != previous: return False, line_number
+            calculated = _sha256_bytes(json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+            if not hmac.compare_digest(str(stored_hash or ""), calculated): return False, line_number
+            previous = stored_hash
+    return True, line_number if "line_number" in locals() else 0
+
+
 def _validate_backup_archive(path):
     with zipfile.ZipFile(path, "r") as archive:
         bad_member = archive.testzip()
@@ -278,6 +293,17 @@ class ConsultaApp:
         record["hash"] = _sha256_bytes(json.dumps(record,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode("utf-8"))
         with open(audit_path,"a",encoding="utf-8",newline="\n") as f: f.write(json.dumps(record,ensure_ascii=False,sort_keys=True)+"\n")
 
+    def verificar_auditoria(self):
+        audit_path = os.path.join(STORAGE_BASE_DIR, "data", "auditoria.jsonl")
+        try:
+            valid, line_number = _verify_audit_file(audit_path)
+            if valid:
+                messagebox.showinfo("Auditoria íntegra", f"A cadeia de auditoria foi verificada. Registos examinados: {line_number}.", parent=self.root)
+            else:
+                messagebox.showerror("Falha na auditoria", f"A cadeia de auditoria apresenta uma inconsistência na linha {line_number}. Não apagues o ficheiro; investiga uma cópia.", parent=self.root)
+        except Exception as exc:
+            messagebox.showerror("Erro de auditoria", f"Não foi possível verificar o ficheiro de auditoria:\n{exc}", parent=self.root)
+
     def salvar_historico(self):
         with open(HISTORICO_FILE, 'w', encoding='utf-8') as f:
             json.dump(self.historico, f, indent=2, ensure_ascii=False)
@@ -494,6 +520,7 @@ class ConsultaApp:
         menu_arquivo.add_separator()
         menu_arquivo.add_command(label="Criar cópia de segurança", command=self.criar_backup_manual)
         menu_arquivo.add_command(label="Restaurar cópia de segurança", command=self.restaurar_backup)
+        menu_arquivo.add_command(label="Verificar auditoria", command=self.verificar_auditoria)
         menu_arquivo.add_separator()
         menu_arquivo.add_command(label="Sair", command=self.root.quit)
 

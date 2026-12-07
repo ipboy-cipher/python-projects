@@ -70,11 +70,11 @@ class AuditIntegrityTests(unittest.TestCase):
                 previous = record["hash"]
                 records.append(record)
             with open(path, "w", encoding="utf-8") as stream:
-                for record in records: stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\\n")
+                for record in records: stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + chr(10))
             self.assertEqual(_verify_audit_file(path), (True, 2))
             records[0]["event"] = "alterado"
             with open(path, "w", encoding="utf-8") as stream:
-                for record in records: stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\\n")
+                for record in records: stream.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + chr(10))
             self.assertEqual(_verify_audit_file(path), (False, 1))
 
 if __name__ == "__main__": unittest.main(verbosity=2)

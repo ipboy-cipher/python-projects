@@ -16,7 +16,7 @@ class ExcelHeaderValidationTests(unittest.TestCase):
     def test_accepts_common_process_header_variants(self):
         self.assertTrue(_validar_colunas_excel(["Número de Processo", "nome"]))
         self.assertTrue(_validar_colunas_excel(["Nº do Processo", "Nome"]))
-        self.assertTrue(_validar_colunas_excel(["\\ufeffProcesso", "nome"]))
+        self.assertTrue(_validar_colunas_excel(["\ufeffProcesso", "nome"]))
 
     def test_rejects_wrong_order_or_extra_columns(self):
         self.assertFalse(_validar_colunas_excel(["nome", "processo"]))

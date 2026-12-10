@@ -38,6 +38,35 @@ def _verify_recovery_code(code, expected_hash):
     return secrets.compare_digest(_recovery_digest(code), str(expected_hash or ""))
 
 
+def _normalizar_cabecalho_excel(valor):
+    """Normaliza variações comuns dos cabeçalhos do Excel."""
+    import unicodedata
+    texto = str(valor or "").replace("\\ufeff", "").strip().casefold()
+    texto = "".join(
+        caractere for caractere in unicodedata.normalize("NFKD", texto)
+        if not unicodedata.combining(caractere)
+    )
+    return " ".join("".join(
+        caractere if caractere.isalnum() else " "
+        for caractere in texto
+    ).split())
+
+
+def _validar_colunas_excel(colunas):
+    """Valida duas colunas na ordem processo, nome, aceitando cabeçalhos equivalentes."""
+    if len(colunas) != 2:
+        return False
+    processo_aliases = {
+        "processo", "numero processo", "numero do processo",
+        "numero de processo", "n processo", "no processo",
+        "num processo", "n do processo", "n de processo"
+    }
+    nome_aliases = {"nome", "nome completo"}
+    primeira = _normalizar_cabecalho_excel(colunas[0])
+    segunda = _normalizar_cabecalho_excel(colunas[1])
+    return primeira in processo_aliases and segunda in nome_aliases
+
+
 def _verify_audit_file(path):
     if not os.path.exists(path): return True, 0
     previous = "0" * 64
@@ -552,11 +581,24 @@ class ConsultaApp:
     # -----------------------------
     # Pesquisa / sugestões
     # -----------------------------
+    def _limpar_resultados(self):
+        self.resultados_text.config(state=tk.NORMAL)
+        self.resultados_text.delete("1.0", tk.END)
+        self.resultados_text.config(state=tk.DISABLED)
+
     def atualizar_sugestoes(self, event=None):
         termo = self.busca_entry.get().strip().casefold()
         self.lista_sugestoes.delete(0, tk.END)
+
+        # Ao apagar todo o texto, ocultar sugestões e limpar resultados anteriores.
         if not termo:
+            self.lista_sugestoes.pack_forget()
+            self._limpar_resultados()
             return
+
+        if not self.lista_sugestoes.winfo_manager():
+            self.lista_sugestoes.pack(fill=tk.X, pady=6)
+
         pessoas = sorted(
             self.dados.get("pessoas", []),
             key=lambda p: str(p.get("nome", "")).casefold()
@@ -566,39 +608,48 @@ class ConsultaApp:
             processo = str(pessoa.get("processo", "")).strip()
             if nome.casefold().startswith(termo) or processo.casefold().startswith(termo):
                 self.lista_sugestoes.insert(tk.END, f"{nome} | Processo: {processo}")
-        # Sugestões num painel azul-claro; a linha escolhida fica verde.
+
         self.lista_sugestoes.configure(
             background="#D9EEFF", foreground="#111111",
             selectbackground="#7ED957", selectforeground="#111111",
             font=("Arial", 12), activestyle="dotbox"
         )
 
+    def _formatar_resultados(self, encontrados):
+        separador = "-" * 36
+        return ("\n" + separador + "\n").join(
+            f"Nome: {nome}\nProcesso: {processo}"
+            for nome, processo in encontrados
+        )
+
     def executar_pesquisa(self):
         termo = self.busca_entry.get().strip()
         if not termo:
-            messagebox.showinfo("Info", "Digite um nome ou número de processo para pesquisar.")
+            self._limpar_resultados()
+            self.lista_sugestoes.delete(0, tk.END)
+            self.lista_sugestoes.pack_forget()
             return
+
         encontrados = []
         for pessoa in sorted(self.dados.get("pessoas", []), key=lambda p: str(p.get("nome", "")).casefold()):
             nome = str(pessoa.get("nome", "")).strip()
             processo = str(pessoa.get("processo", "")).strip()
             if nome.casefold().startswith(termo.casefold()) or processo.casefold().startswith(termo.casefold()):
                 encontrados.append((nome, processo))
-        self.resultados_text.config(state=tk.NORMAL, background="#D9EEFF", foreground="#111111",
-                                    font=("Arial", 12))
+
+        self.resultados_text.config(
+            state=tk.NORMAL, background="#D9EEFF",
+            foreground="#111111", font=("Arial", 12)
+        )
         self.resultados_text.delete("1.0", tk.END)
         if not encontrados:
             texto = "Nenhum resultado encontrado."
-            self.resultados_text.insert(tk.END, texto)
-            historico = "Nenhum resultado"
+            historico = texto
         else:
-            separador = "-" * 28
-            linhas = []
-            for nome, processo in encontrados:
-                linhas.append(f"{nome} processo {processo}")
-            texto = ("\n" + separador + "\n").join(linhas)
-            self.resultados_text.insert(tk.END, "Resultados: " + texto)
-            historico = (" " + separador + " ").join(linhas)
+            texto = self._formatar_resultados(encontrados)
+            historico = texto
+
+        self.resultados_text.insert(tk.END, texto)
         self.resultados_text.config(state=tk.DISABLED)
         self.adicionar_ao_historico(termo, historico)
 
@@ -613,16 +664,20 @@ class ConsultaApp:
         for pessoa in self.dados.get("pessoas", []):
             if (str(pessoa.get("nome", "")).strip().casefold() == nome.casefold()
                     and str(pessoa.get("processo", "")).strip().casefold() == processo.casefold()):
+                encontrados = [(str(p.get("nome", "")).strip(), str(p.get("processo", "")).strip())
+                               for p in [pessoa]]
+                texto = self._formatar_resultados(encontrados)
                 self.mostrar_resultado(pessoa)
-                self.adicionar_ao_historico(
-                    self.busca_entry.get(), f"{pessoa.get('nome')} - {pessoa.get('processo')}"
-                )
+                self.adicionar_ao_historico(self.busca_entry.get().strip(), texto)
                 break
 
     def mostrar_resultado(self, pessoa):
-        info = f"Nome: {pessoa.get('nome')}\nProcesso: {pessoa.get('processo')}\n"
+        info = self._formatar_resultados([(
+            str(pessoa.get("nome", "")).strip(),
+            str(pessoa.get("processo", "")).strip()
+        )])
         self.resultados_text.config(state=tk.NORMAL)
-        self.resultados_text.delete(1.0, tk.END)
+        self.resultados_text.delete("1.0", tk.END)
         self.resultados_text.insert(tk.END, info)
         self.resultados_text.config(state=tk.DISABLED)
 
@@ -854,14 +909,16 @@ class ConsultaApp:
 
                 for folha in escolha["folhas"]:
                     df = pd.read_excel(excel, sheet_name=folha, dtype=str)
-                    # Formato oficial e único: processo | nome (nessa ordem).
-                    colunas = [str(c).strip().casefold() for c in df.columns]
-                    if len(colunas) != 2 or colunas[0] != "processo" or colunas[1] != "nome":
+                    # Aceita variantes usuais do cabeçalho, mantendo a ordem processo | nome.
+                    if not _validar_colunas_excel(list(df.columns)):
+                        colunas_lidas = " | ".join(str(c) for c in df.columns)
                         messagebox.showerror(
                             "Formato inválido",
-                            f"A planilha «{folha}» deve ter exatamente estas duas colunas, nesta ordem:\n"
-                            "processo | nome\n\n"
-                            "Exemplo:\nprocesso | nome\n1234-LA/22 | António Manuel",
+                            f"A planilha «{folha}» não tem os cabeçalhos esperados.\n\n"
+                            "A primeira coluna deve identificar o número do processo e a segunda deve ser «nome».\n"
+                            "São aceites, por exemplo: «processo» ou «Número de Processo», seguidos de «nome».\n\n"
+                            f"Cabeçalhos encontrados: {colunas_lidas}\n\n"
+                            "Exemplo de dados:\n234-LA/22 | António Manuel",
                             parent=self.root
                         )
                         return

@@ -7,7 +7,24 @@ import tempfile
 import unittest
 import zipfile
 
-from cadastro import _password_record, _verify_password, _recovery_digest, _verify_recovery_code, _sha256_bytes, _validate_backup_archive, _verify_audit_file
+from cadastro import _password_record, _verify_password, _recovery_digest, _verify_recovery_code, _sha256_bytes, _validate_backup_archive, _verify_audit_file, _normalizar_cabecalho_excel, _validar_colunas_excel
+
+class ExcelHeaderValidationTests(unittest.TestCase):
+    def test_accepts_canonical_headers(self):
+        self.assertTrue(_validar_colunas_excel(["processo", "nome"]))
+
+    def test_accepts_common_process_header_variants(self):
+        self.assertTrue(_validar_colunas_excel(["Número de Processo", "nome"]))
+        self.assertTrue(_validar_colunas_excel(["Nº do Processo", "Nome"]))
+        self.assertTrue(_validar_colunas_excel(["\\ufeffProcesso", "nome"]))
+
+    def test_rejects_wrong_order_or_extra_columns(self):
+        self.assertFalse(_validar_colunas_excel(["nome", "processo"]))
+        self.assertFalse(_validar_colunas_excel(["processo", "nome", "ano"]))
+
+    def test_header_normalization_removes_accents_and_punctuation(self):
+        self.assertEqual(_normalizar_cabecalho_excel(" Número de Processo "), "numero de processo")
+
 
 class AuthenticationTests(unittest.TestCase):
     def test_password_hash_accepts_correct_password(self):

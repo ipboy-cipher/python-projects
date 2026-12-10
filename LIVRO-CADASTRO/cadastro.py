@@ -58,7 +58,7 @@ def _validar_colunas_excel(colunas):
         return False
     processo_aliases = {
         "processo", "numero processo", "numero do processo",
-        "numero de processo", "n processo", "no processo", "nº processo",
+        "numero de processo", "n processo", "no processo", "no do processo", "no de processo", "nº processo",
         "nº do processo", "nº de processo", "num processo", "n do processo", "n de processo"
     }
     nome_aliases = {"nome", "nome completo"}

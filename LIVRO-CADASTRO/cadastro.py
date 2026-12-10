@@ -41,7 +41,7 @@ def _verify_recovery_code(code, expected_hash):
 def _normalizar_cabecalho_excel(valor):
     """Normaliza variações comuns dos cabeçalhos do Excel."""
     import unicodedata
-    texto = str(valor or "").replace("\\ufeff", "").strip().casefold()
+    texto = str(valor or "").replace("\ufeff", "").strip().casefold()
     texto = "".join(
         caractere for caractere in unicodedata.normalize("NFKD", texto)
         if not unicodedata.combining(caractere)
@@ -58,8 +58,8 @@ def _validar_colunas_excel(colunas):
         return False
     processo_aliases = {
         "processo", "numero processo", "numero do processo",
-        "numero de processo", "n processo", "no processo",
-        "num processo", "n do processo", "n de processo"
+        "numero de processo", "n processo", "no processo", "nº processo",
+        "nº do processo", "nº de processo", "num processo", "n do processo", "n de processo"
     }
     nome_aliases = {"nome", "nome completo"}
     primeira = _normalizar_cabecalho_excel(colunas[0])
@@ -597,7 +597,7 @@ class ConsultaApp:
             return
 
         if not self.lista_sugestoes.winfo_manager():
-            self.lista_sugestoes.pack(fill=tk.X, pady=6)
+            self.lista_sugestoes.pack(fill=tk.X, pady=6, before=self.resultados_text.master)
 
         pessoas = sorted(
             self.dados.get("pessoas", []),

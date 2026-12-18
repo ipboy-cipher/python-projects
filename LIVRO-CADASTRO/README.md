@@ -4,10 +4,10 @@ Aplicação desktop em Python para registar, pesquisar e gerir pessoas/processos
 
 ## Funcionalidades
 
-- **Autenticação:** entrada com utilizador e palavra-passe.
-- **Código de recuperação:** permite redefinir as credenciais caso o utilizador perca o acesso. O código pode permanecer visível no login e no rodapé da aplicação até o utilizador confirmar que o guardou.
+- **Autenticação:** entrada com utilizador e palavra-passe; a tecla Enter submete o formulário quando apropriado.
+- **Código de recuperação:** permite redefinir as credenciais caso o utilizador perca o acesso. O código pode permanecer visível no login e no rodapé da aplicação, acompanhado de um lembrete para o guardar num local seguro.
 - **Novo registo:** adiciona um nome e o respetivo número de processo.
-- **Pesquisa e sugestões:** procura nomes ou números de processo que começam pelo texto introduzido; as sugestões aparecem em lista limitada a quatro linhas.
+- **Pesquisa e sugestões:** procura nomes ou números de processo que começam pelo texto introduzido; a lupa ou a tecla Enter executam a pesquisa; as sugestões aparecem em lista limitada a quatro linhas.
 - **Resultados organizados:** cada resultado mostra o nome e o número de processo em linhas separadas.
 - **Importação:** importa dados de Excel (.xlsx/.xls), CSV e TXT. No Excel, procura os cabeçalhos equivalentes a processo e nome nas primeiras 30 linhas e ignora colunas vazias à volta dos dados.
 - **Edição e eliminação:** permite atualizar ou remover registos mediante confirmação e senha de operação.

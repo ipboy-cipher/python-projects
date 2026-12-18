@@ -377,7 +377,7 @@ class ConsultaApp:
         if self.recovery_code_display:
             recovery_box = tk.Frame(card, bg="#FFF7D6", highlightbackground="#E8C85A", highlightthickness=1)
             recovery_box.pack(fill=tk.X, padx=24, pady=(10, 0))
-            tk.Label(recovery_box, text="CÓDIGO DE RECUPERAÇÃO", bg="#FFF7D6", fg="#7A5A00,
+            tk.Label(recovery_box, text="CÓDIGO DE RECUPERAÇÃO", bg="#FFF7D6", fg="#7A5A00",
                      font=("Arial", 8, "bold")).pack(pady=(5, 0))
             tk.Label(recovery_box, text=self.recovery_code_display, bg="#FFF7D6", fg="#7A3E00",
                      font=("Consolas", 14, "bold")).pack(pady=(0, 4))

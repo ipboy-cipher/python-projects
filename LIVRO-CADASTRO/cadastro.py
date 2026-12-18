@@ -388,7 +388,9 @@ class ConsultaApp:
         self.senha_entry.bind("<Up>", lambda e: (self.user_entry.focus_set(), "break")[1])
         self.user_entry.bind("<Return>", lambda e: (self.senha_entry.focus_set(), "break")[1])
         self.senha_entry.bind("<Return>", lambda e: (self.verificar_login(), "break")[1])
-        self.root.bind("<Return>", lambda e: self.verificar_login() if self.root.focus_get() not in (self.user_entry, self.senha_entry) else None)
+        self.senha_entry.bind("<KP_Enter>", lambda e: (self.verificar_login(), "break")[1])
+        self.root.bind("<Return>", lambda e: (self.verificar_login(), "break")[1])
+        self.root.bind("<KP_Enter>", lambda e: (self.verificar_login(), "break")[1])
         self.user_entry.focus_set()
 
     def confirmar_codigo_guardado(self):
@@ -526,6 +528,8 @@ class ConsultaApp:
         self.busca_entry = ttk.Entry(search_frame, width=60)
         self.busca_entry.pack(side=tk.LEFT, fill=tk.X, expand=True)
         self.busca_entry.bind('<KeyRelease>', self.atualizar_sugestoes)
+        self.busca_entry.bind("<Return>", lambda e: (self.executar_pesquisa(), "break")[1])
+        self.busca_entry.bind("<KP_Enter>", lambda e: (self.executar_pesquisa(), "break")[1])
 
         # Botão de pesquisa com ícone/emoji
         btn_search = ttk.Button(search_frame, text="🔎", width=3, command=self.executar_pesquisa)
@@ -556,14 +560,18 @@ class ConsultaApp:
         btn_historico = ttk.Button(bottom_frame, text="Histórico", command=self.mostrar_historico)
         btn_historico.pack(side=tk.LEFT)
 
-        # Rodapé com marca e código de recuperação durante a sessão.
+        # Rodapé: código de recuperação e lembrete, sem marca pessoal.
         footer = ttk.Frame(main_frame)
         footer.pack(fill=tk.X, side=tk.BOTTOM, pady=(4, 0))
-        ttk.Label(footer, text="@Ipboy", font=("Arial", 8, "italic")).pack(side=tk.LEFT)
         if self.recovery_code_display:
-            ttk.Label(footer, text=f"Código de recuperação: {self.recovery_code_display}",
-                      font=("Consolas", 9, "bold"), foreground="#7A3E00").pack(side=tk.RIGHT)
-            ttk.Button(footer, text="Já guardei", command=self.confirmar_codigo_guardado).pack(side=tk.RIGHT, padx=(0, 8))
+            ttk.Label(
+                footer, text=f"Código de recuperação: {self.recovery_code_display}",
+                font=("Consolas", 9, "bold"), foreground="#7A3E00"
+            ).pack(side=tk.RIGHT, padx=(8, 0))
+            ttk.Label(
+                footer, text="Guarde este código num local seguro.",
+                font=("Arial", 8), foreground="#64748B"
+            ).pack(side=tk.RIGHT)
 
         # Atualizar sugestões inicialmente
         self.atualizar_sugestoes()

@@ -154,9 +154,11 @@ class ConsultaApp:
         self._new_recovery_code = None
         if not self.credentials.get("recovery_key_hash"):
             self._new_recovery_code = secrets.token_hex(4).upper()
-            self.credentials["recovery_key_hash"] = hashlib.sha256(self._new_recovery_code.encode("utf-8")).hexdigest()
+            self.credentials["recovery_key_hash"] = _recovery_digest(self._new_recovery_code)
+            self.credentials["recovery_code_display"] = self._new_recovery_code
             self.credentials["recovery_code_created"] = datetime.now().isoformat(timespec="seconds")
             self.save_credentials(create_backup=False)
+        self.recovery_code_display = self.credentials.get("recovery_code_display")
         os.makedirs(BACKUP_DIR, exist_ok=True)
         self.setup_interface_login()
         try:
@@ -190,14 +192,13 @@ class ConsultaApp:
         if not self._new_recovery_code:
             return
         messagebox.showwarning(
-            "Código de recuperação — guardar agora",
-            "Foi criado um código de recuperação para esta instalação. Guarda-o num local seguro; "
-            "não será mostrado novamente. Permite redefinir o utilizador e a palavra-passe.\n\n"
+            "Código de recuperação",
+            "Guarda este código num local seguro. Ele continuará visível no ecrã de login "
+            "e na interface principal até confirmares que já o guardaste.\n\n"
             f"CÓDIGO: {self._new_recovery_code}\n\n"
             "Credenciais iniciais: Admin / Admin123. Altera a palavra-passe após entrares.",
             parent=self.root
         )
-        self._new_recovery_code = None
 
     def load_credentials(self):
         with open(CREDENTIALS_FILE, "r", encoding="utf-8") as f: self.credentials = json.load(f)
@@ -373,13 +374,38 @@ class ConsultaApp:
         self.senha_entry.pack(fill=tk.X, ipady=3)
         ttk.Button(card, text="Entrar no sistema", style="Primary.TButton", command=self.verificar_login).pack(fill=tk.X, padx=42, pady=(24, 10))
         ttk.Button(card, text="Esqueci-me dos dados de acesso", command=self.recuperar_acesso).pack(fill=tk.X, padx=42, pady=(0, 6))
-        tk.Label(card, text="Acesso restrito • Guarde o seu código de recuperação", bg="#FFFFFF", fg="#64748B", font=("Arial", 8)).pack(pady=(9, 0))
+        if self.recovery_code_display:
+            recovery_box = tk.Frame(card, bg="#FFF7D6", highlightbackground="#E8C85A", highlightthickness=1)
+            recovery_box.pack(fill=tk.X, padx=24, pady=(10, 0))
+            tk.Label(recovery_box, text="CÓDIGO DE RECUPERAÇÃO", bg="#FFF7D6", fg="#7A5A00,
+                     font=("Arial", 8, "bold")).pack(pady=(5, 0))
+            tk.Label(recovery_box, text=self.recovery_code_display, bg="#FFF7D6", fg="#7A3E00",
+                     font=("Consolas", 14, "bold")).pack(pady=(0, 4))
+            ttk.Button(recovery_box, text="Já guardei o código", command=self.confirmar_codigo_guardado).pack(pady=(0, 5))
+        else:
+            tk.Label(card, text="Acesso restrito • Código de recuperação guardado", bg="#FFFFFF", fg="#64748B", font=("Arial", 8)).pack(pady=(9, 0))
         self.user_entry.bind("<Down>", lambda e: (self.senha_entry.focus_set(), "break")[1])
         self.senha_entry.bind("<Up>", lambda e: (self.user_entry.focus_set(), "break")[1])
         self.user_entry.bind("<Return>", lambda e: (self.senha_entry.focus_set(), "break")[1])
         self.senha_entry.bind("<Return>", lambda e: (self.verificar_login(), "break")[1])
         self.root.bind("<Return>", lambda e: self.verificar_login() if self.root.focus_get() not in (self.user_entry, self.senha_entry) else None)
         self.user_entry.focus_set()
+
+    def confirmar_codigo_guardado(self):
+        if not self.recovery_code_display:
+            return
+        if not messagebox.askyesno(
+            "Confirmar código guardado",
+            "Confirmas que guardaste o código de recuperação num local seguro? "
+            "Depois desta confirmação, ele deixa de aparecer no ecrã, mas continua válido.",
+            parent=self.root
+        ):
+            return
+        self.credentials.pop("recovery_code_display", None)
+        self.save_credentials(create_backup=False)
+        self.recovery_code_display = None
+        self._new_recovery_code = None
+        self.setup_interface_login()
 
     def recuperar_acesso(self):
         top = tk.Toplevel(self.root)
@@ -413,11 +439,15 @@ class ConsultaApp:
             self.credentials["login_user"] = username
             self.credentials["login_pass"] = _password_record(password)
             self.credentials["recovery_key_hash"] = _recovery_digest(new_code)
+            self.credentials["recovery_code_display"] = new_code
             self.credentials["recovery_code_created"] = datetime.now().isoformat(timespec="seconds")
             self.save_credentials()
+            self.recovery_code_display = new_code
+            self._new_recovery_code = new_code
             self.registrar_auditoria("account_recovered")
-            messagebox.showinfo("Acesso recuperado", f"Credenciais redefinidas. O novo código de recuperação é:\n\n{new_code}\n\nGuarda-o agora; o anterior deixou de funcionar.", parent=top)
+            messagebox.showinfo("Acesso recuperado", f"Credenciais redefinidas. O novo código ficará visível no login e na interface principal até confirmares que o guardaste:\n\n{new_code}", parent=top)
             top.destroy()
+            self.setup_interface_login()
         ttk.Button(top, text="Redefinir credenciais", style="Primary.TButton", command=reset).pack(pady=(2, 14))
         recovery_entry.focus_set()
 
@@ -502,8 +532,9 @@ class ConsultaApp:
         btn_search.pack(side=tk.LEFT, padx=6)
 
         # Lista de sugestões (somente nomes/processos que começam com o termo)
-        self.lista_sugestoes = tk.Listbox(main_frame, height=6)
-        self.lista_sugestoes.pack(fill=tk.X, pady=6)
+        self.lista_sugestoes = tk.Listbox(main_frame, height=4, exportselection=False)
+        self.lista_sugestoes.pack(fill=tk.X, pady=4)
+        self.lista_sugestoes.pack_forget()
         self.lista_sugestoes.bind('<<ListboxSelect>>', self.selecionar_sugestao)
 
         # Área de resultados
@@ -525,9 +556,14 @@ class ConsultaApp:
         btn_historico = ttk.Button(bottom_frame, text="Histórico", command=self.mostrar_historico)
         btn_historico.pack(side=tk.LEFT)
 
-        # Marca d'água
-        marca_agua = ttk.Label(main_frame, text="@Ipboy", font=('Arial', 8, 'italic'))
-        marca_agua.pack(side=tk.RIGHT, anchor=tk.SE)
+        # Rodapé com marca e código de recuperação durante a sessão.
+        footer = ttk.Frame(main_frame)
+        footer.pack(fill=tk.X, side=tk.BOTTOM, pady=(4, 0))
+        ttk.Label(footer, text="@Ipboy", font=("Arial", 8, "italic")).pack(side=tk.LEFT)
+        if self.recovery_code_display:
+            ttk.Label(footer, text=f"Código de recuperação: {self.recovery_code_display}",
+                      font=("Consolas", 9, "bold"), foreground="#7A3E00").pack(side=tk.RIGHT)
+            ttk.Button(footer, text="Já guardei", command=self.confirmar_codigo_guardado).pack(side=tk.RIGHT, padx=(0, 8))
 
         # Atualizar sugestões inicialmente
         self.atualizar_sugestoes()
@@ -908,23 +944,39 @@ class ConsultaApp:
                     return
 
                 for folha in escolha["folhas"]:
-                    df = pd.read_excel(excel, sheet_name=folha, dtype=str)
-                    # Aceita variantes usuais do cabeçalho, mantendo a ordem processo | nome.
-                    if not _validar_colunas_excel(list(df.columns)):
-                        colunas_lidas = " | ".join(str(c) for c in df.columns)
+                    # Procura os cabeçalhos nas primeiras 30 linhas e ignora colunas vazias à volta.
+                    bruto = pd.read_excel(excel, sheet_name=folha, header=None, dtype=str)
+                    cabecalho_linha = None
+                    indice_processo = indice_nome = None
+                    for linha_idx in range(min(len(bruto), 30)):
+                        valores = [normalizar(v) for v in bruto.iloc[linha_idx].tolist()]
+                        processo_idx = nome_idx = None
+                        for col_idx, valor in enumerate(valores):
+                            norm = _normalizar_cabecalho_excel(valor)
+                            if norm in {"processo", "numero processo", "numero do processo",
+                                        "numero de processo", "n processo", "no processo",
+                                        "no do processo", "no de processo", "nº processo",
+                                        "nº do processo", "nº de processo", "num processo",
+                                        "n do processo", "n de processo"}:
+                                processo_idx = col_idx
+                            elif norm in {"nome", "nome completo"}:
+                                nome_idx = col_idx
+                        if processo_idx is not None and nome_idx is not None and processo_idx < nome_idx:
+                            cabecalho_linha, indice_processo, indice_nome = linha_idx, processo_idx, nome_idx
+                            break
+                    if cabecalho_linha is None:
                         messagebox.showerror(
                             "Formato inválido",
-                            f"A planilha «{folha}» não tem os cabeçalhos esperados.\n\n"
-                            "A primeira coluna deve identificar o número do processo e a segunda deve ser «nome».\n"
-                            "São aceites, por exemplo: «processo» ou «Número de Processo», seguidos de «nome».\n\n"
-                            f"Cabeçalhos encontrados: {colunas_lidas}\n\n"
-                            "Exemplo de dados:\n234-LA/22 | António Manuel",
+                            f"Não encontrei os cabeçalhos de processo e nome na planilha «{folha}».\n\n"
+                            "São aceites «Nº PROCESSO», «Número de Processo» ou «processo», seguidos de «NOME», "
+                            "mesmo que existam colunas vazias à volta.",
                             parent=self.root
                         )
                         return
-                    for _, row in df.iterrows():
-                        processo = normalizar(row.iloc[0])
-                        nome = normalizar(row.iloc[1])
+                    for linha_idx in range(cabecalho_linha + 1, len(bruto)):
+                        row = bruto.iloc[linha_idx]
+                        processo = normalizar(row.iloc[indice_processo]) if indice_processo < len(row) else ""
+                        nome = normalizar(row.iloc[indice_nome]) if indice_nome < len(row) else ""
                         if nome and processo:
                             imported.append({"nome": nome, "processo": processo})
             elif ext == ".csv":
